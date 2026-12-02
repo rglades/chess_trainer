@@ -1,0 +1,9 @@
+.build/
+.swiftpm/
+DerivedData/
+.DS_Store
+*.xcodeproj
+*.xcworkspace
+*.xcuserstate
+.env
+Sources/ChessTrainerCore/Resources/NNUE/*.nnue

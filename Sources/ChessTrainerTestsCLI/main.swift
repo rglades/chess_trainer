@@ -1,0 +1,286 @@
+import ChessKit
+import ChessTrainerCore
+import Foundation
+
+private struct TestFailure: Error, CustomStringConvertible {
+    let description: String
+}
+
+private func expect(_ condition: @autoclosure () -> Bool, _ message: String, file: String = #fileID, line: Int = #line) throws {
+    if !condition() {
+        throw TestFailure(description: "\(file):\(line): \(message)")
+    }
+}
+
+private func expectEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: String = "", file: String = #fileID, line: Int = #line) throws {
+    if actual != expected {
+        throw TestFailure(description: "\(file):\(line): Expected \(expected), got \(actual). \(message)")
+    }
+}
+
+private actor MockEngine: ChessEngineProtocol {
+    var analyzeCallCount = 0
+
+    func start() async throws {}
+    func stop() async {}
+
+    func bestMove(fen: String, difficulty: DifficultyConfig) async throws -> EngineAnalysis {
+        EngineAnalysis(
+            fen: fen,
+            bestMoveUCI: "e7e5",
+            bestMoveSAN: "e5",
+            evaluation: .centipawns(0),
+            principalVariationUCI: ["e7e5"],
+            principalVariationSAN: ["e5"],
+            depth: 10
+        )
+    }
+
+    func analyze(fen: String, depth: Int, moveTimeMs: Int) async throws -> EngineAnalysis {
+        analyzeCallCount += 1
+        return EngineAnalysis(
+            fen: fen,
+            bestMoveUCI: "g1f3",
+            bestMoveSAN: "Nf3",
+            evaluation: .centipawns(35),
+            principalVariationUCI: ["g1f3", "b8c6"],
+            principalVariationSAN: ["Nf3", "Nc6"],
+            depth: depth
+        )
+    }
+
+    func evaluateVariation(fen: String, moveSAN: String, depth: Int) async throws -> VariationEvaluation {
+        VariationEvaluation(
+            candidateMoveSAN: moveSAN,
+            evaluation: .centipawns(20),
+            opponentBestReplySAN: "e5",
+            continuationSAN: ["e5"],
+            depth: depth
+        )
+    }
+}
+
+private final class MockHintService: HintExplaining, @unchecked Sendable {
+    let isModelAvailable: Bool
+
+    init(isModelAvailable: Bool = true) {
+        self.isModelAvailable = isModelAvailable
+    }
+
+    func generateHint(context: GroundedHintContext) async throws -> GraduatedHint {
+        GraduatedHint(
+            level: context.level,
+            text: "Mock hint level \(context.level.rawValue)",
+            engineEvalDisplay: context.analysis.evaluation.displayString(for: context.sideToMove),
+            bestMoveSAN: context.level == .reveal ? context.analysis.bestMoveSAN : nil,
+            wasOverriddenByGuard: false,
+            openingName: context.features.opening?.displayTitle
+        )
+    }
+}
+
+private func logLine(_ text: String) {
+    FileHandle.standardError.write(Data((text + "\n").utf8))
+}
+
+@main
+struct TestRunner {
+    static func main() async {
+        signal(SIGPIPE, SIG_IGN)
+        var passed = 0
+        var failed = 0
+
+        func run(_ name: String, _ block: () async throws -> Void) async {
+            do {
+                try await block()
+                logLine("PASS  \(name)")
+                passed += 1
+            } catch {
+                logLine("FAIL  \(name): \(error)")
+                failed += 1
+            }
+        }
+
+        // 1. OpeningBook
+        await run("OpeningBook.italianGameMatch") {
+            let book = OpeningBook.shared
+            try expect(book.entryCount > 1000, "Expected >1000 openings, got \(book.entryCount)")
+            let match = book.lookup(sanMoves: ["e4", "e5", "Nf3", "Nc6", "Bc4"])
+            try expectEqual(match?.eco, "C50")
+            try expect(match?.name.contains("Italian") == true, "Expected Italian Game")
+        }
+
+        await run("OpeningBook.sicilianAndPrefixFallback") {
+            let sicilian = OpeningBook.shared.lookup(sanMoves: ["e4", "c5"])
+            try expectEqual(sicilian?.eco, "B20")
+            let qgd = OpeningBook.shared.lookup(sanMoves: ["d4", "d5", "c4", "e6", "Nc3", "Nf6", "a3", "h6"])
+            try expect(qgd?.eco.hasPrefix("D") == true, "Expected D-series ECO")
+            try expect((qgd?.plyCount ?? 99) <= 6, "Expected prefix <= 6 plies")
+        }
+
+        // 2. FeatureExtractor
+        await run("FeatureExtractor.materialAndPinAndHangingAndMateAndPawns") {
+            let matPos = Position(fen: "4k3/8/8/8/8/8/8/R3K3 w - - 0 1")!
+            let matFeat = FeatureExtractor.extract(position: matPos)
+            try expectEqual(matFeat.materialBalanceWhite, 5)
+
+            let pinPos = Position(fen: "8/3k4/2n5/1B6/8/8/8/4K3 w - - 0 1")!
+            let pinFeat = FeatureExtractor.extract(position: pinPos)
+            try expectEqual(pinFeat.pins.count, 1)
+            try expectEqual(pinFeat.pins[0].pinnedPiece, "knight")
+            try expectEqual(pinFeat.pins[0].isAbsolute, true)
+            try expectEqual(pinFeat.pins[0].lineDirection, "diagonal")
+
+            let hangPos = Position(fen: "4k3/8/8/4n3/8/8/8/4R1K1 w - - 0 1")!
+            let hangFeat = FeatureExtractor.extract(position: hangPos, recommendedMoveSAN: "Rxe5+")
+            try expect(hangFeat.hangingPieces.contains { $0.square == "e5" && $0.pieceName == "knight" }, "Expected hanging knight on e5")
+            try expectEqual(hangFeat.recommendedMoveGivesCheck, true)
+
+            let matePos = Position(fen: "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4")!
+            let mateFeat = FeatureExtractor.extract(position: matePos, recommendedMoveSAN: "Qxf7#")
+            try expectEqual(mateFeat.recommendedMoveIsCheckmate, true)
+
+            let pawnPos = Position(fen: "4k3/8/8/7P/8/2P5/2P5/4K3 w - - 0 1")!
+            let pawnFeat = FeatureExtractor.extract(position: pawnPos)
+            try expectEqual(pawnFeat.pawnStructure.whiteDoubledFiles, ["c"])
+            try expect(pawnFeat.pawnStructure.whitePassed.contains("h5"), "Expected passed pawn h5")
+        }
+
+        // 3. EvaluationConflictGuard
+        await run("EvaluationConflictGuard.overridesAndLeakGuard") {
+            let pos = Position.standard
+            let features = FeatureExtractor.extract(position: pos, recommendedMoveSAN: "Nf3")
+            let negAnalysis = EngineAnalysis(
+                fen: FENParser.convert(position: pos),
+                bestMoveUCI: "g1f3",
+                bestMoveSAN: "Nf3",
+                evaluation: .centipawns(-150),
+                principalVariationUCI: ["g1f3"],
+                principalVariationSAN: ["Nf3"],
+                depth: 12
+            )
+            let negCtx = GroundedHintContext(analysis: negAnalysis, features: features, sideToMove: .white, level: .reveal)
+            let negRes = EvaluationConflictGuard.validate(explanation: "Nf3 is a winning move.", context: negCtx)
+            try expectEqual(negRes.wasOverriddenByGuard, true)
+            try expect(negRes.text.contains("-1.50"), "Expected -1.50 in override text")
+
+            let posAnalysis = EngineAnalysis(
+                fen: FENParser.convert(position: pos),
+                bestMoveUCI: "g1f3",
+                bestMoveSAN: "Nf3",
+                evaluation: .centipawns(250),
+                principalVariationUCI: ["g1f3"],
+                principalVariationSAN: ["Nf3"],
+                depth: 12
+            )
+            let posCtx = GroundedHintContext(analysis: posAnalysis, features: features, sideToMove: .white, level: .reveal)
+            let posRes = EvaluationConflictGuard.validate(explanation: "Nf3 is a blunder.", context: posCtx)
+            try expectEqual(posRes.wasOverriddenByGuard, true)
+
+            let okRes = EvaluationConflictGuard.validate(explanation: "Nf3 develops the knight.", context: posCtx)
+            try expectEqual(okRes.wasOverriddenByGuard, false)
+
+            let nudgeCtx = GroundedHintContext(analysis: posAnalysis, features: features, sideToMove: .white, level: .nudge)
+            let leakRes = EvaluationConflictGuard.validate(explanation: "Play Nf3 now.", context: nudgeCtx)
+            try expectEqual(leakRes.wasOverriddenByGuard, true)
+            try expectEqual(leakRes.bestMoveSAN, nil)
+        }
+
+        // 4. HintPromptBuilder
+        await run("HintPromptBuilder.groundedPrompts") {
+            let fen = "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3"
+            let pos = Position(fen: fen)!
+            let opening = OpeningBook.shared.lookup(sanMoves: ["e4", "e5", "Nf3", "Nc6", "Bc4"])
+            let features = FeatureExtractor.extract(position: pos, recommendedMoveSAN: "Bc5", opening: opening)
+            let analysis = EngineAnalysis(
+                fen: fen,
+                bestMoveUCI: "f8c5",
+                bestMoveSAN: "Bc5",
+                evaluation: .centipawns(25),
+                principalVariationUCI: ["f8c5", "c2c3"],
+                principalVariationSAN: ["Bc5", "c3"],
+                depth: 14
+            )
+            let prompt = HintPromptBuilder.buildPrompt(
+                for: GroundedHintContext(analysis: analysis, features: features, sideToMove: .black, level: .nudge)
+            )
+            try expect(prompt.contains("C50 Italian Game"), "Expected Italian Game in prompt")
+            try expect(prompt.contains("DO NOT reveal the move Bc5"), "Expected nudge constraint")
+        }
+
+        // 5. StockfishService (Live Engine)
+        await run("StockfishService.mateInOneAndEloAndVariation") {
+            let service = StockfishService()
+            let mateFen = "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4"
+            let mateAnalysis = try await service.analyze(fen: mateFen, depth: 8, moveTimeMs: 600)
+            try expectEqual(mateAnalysis.bestMoveSAN, "Qxf7#")
+            try expectEqual(mateAnalysis.evaluation, .mate(1))
+
+            let startFen = FENParser.convert(position: .standard)
+            let eloMove = try await service.bestMove(fen: startFen, difficulty: DifficultyPreset.intermediate.config)
+            try expect(Move(san: eloMove.bestMoveSAN, position: .standard) != nil, "Expected legal SAN move, got \(eloMove.bestMoveSAN)")
+
+            let variation = try await service.evaluateVariation(fen: startFen, moveSAN: "e4", depth: 8)
+            try expectEqual(variation.candidateMoveSAN, "e4")
+            try expect(variation.opponentBestReplySAN != nil, "Expected opponent reply")
+
+            var caughtIllegal = false
+            do {
+                _ = try await service.evaluateVariation(fen: startFen, moveSAN: "Qh8", depth: 6)
+            } catch is EngineError {
+                caughtIllegal = true
+            }
+            try expect(caughtIllegal, "Expected EngineError for illegal move Qh8")
+        }
+
+        // 6. GameController
+        await run("GameController.movesUndoAndGraduatedHints") {
+            let engine = MockEngine()
+            let controller = await MainActor.run {
+                GameController(engine: engine, hintService: MockHintService(isModelAvailable: true))
+            }
+
+            await MainActor.run {
+                controller.tapSquare(.e2)
+            }
+            let legalHasE4 = await MainActor.run { controller.legalDestinations.contains(.e4) }
+            try expect(legalHasE4, "Expected e4 in legal destinations")
+
+            await MainActor.run {
+                controller.tapSquare(.e4)
+            }
+            try await Task.sleep(for: .milliseconds(80))
+
+            let history = await MainActor.run { controller.sanHistory }
+            try expectEqual(history, ["e4", "e5"])
+
+            await controller.requestNextHint()
+            let lvl1 = await MainActor.run { controller.currentHintLevel }
+            try expectEqual(lvl1, .nudge)
+
+            await controller.requestNextHint()
+            let lvl2 = await MainActor.run { controller.currentHintLevel }
+            try expectEqual(lvl2, .idea)
+
+            await controller.requestNextHint()
+            let lvl3 = await MainActor.run { controller.currentHintLevel }
+            let revealMove = await MainActor.run { controller.currentHint?.bestMoveSAN }
+            try expectEqual(lvl3, .reveal)
+            try expectEqual(revealMove, "Nf3")
+
+            let calls = await engine.analyzeCallCount
+            try expectEqual(calls, 1)
+
+            await MainActor.run {
+                controller.undoMove()
+            }
+            let afterUndo = await MainActor.run { controller.sanHistory }
+            try expect(afterUndo.isEmpty, "Expected empty history after undo")
+        }
+
+        logLine("\nSummary: \(passed) passed, \(failed) failed")
+        if failed > 0 {
+            exit(1)
+        }
+    }
+}
