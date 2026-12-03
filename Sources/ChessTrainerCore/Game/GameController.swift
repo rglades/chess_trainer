@@ -90,6 +90,11 @@ public final class GameController {
         self.isHintAvailable = resolvedHintService.isModelAvailable
         updateDerivedState()
 
+        // Pre-warm Stockfish + NNUE weights in the background so Move 1 is instant.
+        Task { [engine] in
+            try? await engine.start()
+        }
+
         if openingBook == nil {
             Task { [weak self] in
                 let loaded = await Task.detached(priority: .utility) {

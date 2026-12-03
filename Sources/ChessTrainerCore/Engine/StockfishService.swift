@@ -154,7 +154,7 @@ public actor StockfishService: ChessEngineProtocol {
                 while await !engine.isRunning {
                     try await Task.sleep(for: .milliseconds(5))
                 }
-                await configureNNUELocked()
+                await configureNNUELocked(stream: stream)
                 isStarted = true
                 return
             }
@@ -169,12 +169,18 @@ public actor StockfishService: ChessEngineProtocol {
         return try await runSearchLocked(fen: fen, depth: depth, moveTimeMs: moveTimeMs)
     }
 
-    private func configureNNUELocked() async {
+    private func configureNNUELocked(stream: AsyncStream<EngineResponse>) async {
         if let evalFile = Self.findNNUEURL(named: "nn-1111cefa1111") {
             await engine.send(command: .setoption(id: "EvalFile", value: evalFile.path))
         }
         if let evalSmall = Self.findNNUEURL(named: "nn-37f18f62d772") {
             await engine.send(command: .setoption(id: "EvalFileSmall", value: evalSmall.path))
+        }
+        await engine.send(command: .isready)
+        for await response in stream {
+            if case .readyok = response {
+                return
+            }
         }
     }
 
