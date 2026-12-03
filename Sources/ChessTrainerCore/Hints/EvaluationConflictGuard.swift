@@ -37,7 +37,7 @@ public enum EvaluationConflictGuard {
         if cp <= -100, positiveClaims.contains(where: { lower.contains($0) }) {
             return GraduatedHint(
                 level: context.level,
-                text: engineFallback(for: context, evalDisplay: evalDisplay, note: "Stockfish evaluates this position at \(evalDisplay) for \(context.features.sideToMove)."),
+                text: engineFallback(for: context, evalDisplay: evalDisplay, note: "This position is challenging (\(evalDisplay)) for \(context.features.sideToMove)."),
                 engineEvalDisplay: evalDisplay,
                 bestMoveSAN: context.level == .reveal ? context.analysis.bestMoveSAN : nil,
                 wasOverriddenByGuard: true,
@@ -49,7 +49,7 @@ public enum EvaluationConflictGuard {
         if cp >= 150, negativeClaims.contains(where: { lower.contains($0) }) {
             return GraduatedHint(
                 level: context.level,
-                text: engineFallback(for: context, evalDisplay: evalDisplay, note: "Stockfish evaluates this position favorably at \(evalDisplay) for \(context.features.sideToMove)."),
+                text: engineFallback(for: context, evalDisplay: evalDisplay, note: "This position is favorable (\(evalDisplay)) for \(context.features.sideToMove)."),
                 engineEvalDisplay: evalDisplay,
                 bestMoveSAN: context.level == .reveal ? context.analysis.bestMoveSAN : nil,
                 wasOverriddenByGuard: true,
@@ -99,7 +99,7 @@ public enum EvaluationConflictGuard {
             return "\(note) Look for the best practical resource involving \(motifs)."
         case .reveal:
             let pv = context.analysis.principalVariationSAN.prefix(4).joined(separator: " ")
-            return "\(note) The engine recommends \(context.analysis.bestMoveSAN) (line: \(pv)), focusing on \(motifs)."
+            return "\(note) The best move is \(context.analysis.bestMoveSAN) (line: \(pv)), focusing on \(motifs)."
         }
     }
 

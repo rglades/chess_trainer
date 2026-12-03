@@ -185,14 +185,14 @@ public struct PositionFeatures: Sendable, Equatable {
 
         if !hangingPieces.isEmpty {
             let hangingStrings = hangingPieces.map { hp in
-                "\(hp.color) \(hp.pieceName) on \(hp.square) (attacked by \(hp.attackedBy.joined(separator: ", ")), defended \(hp.defendedByCount)x)"
+                "\(hp.color) \(hp.pieceName) on \(hp.square) (targeted by \(hp.attackedBy.joined(separator: ", ")), defended \(hp.defendedByCount)x)"
             }
-            lines.append("Hanging/vulnerable pieces: " + hangingStrings.joined(separator: "; "))
+            lines.append("Undefended pieces: " + hangingStrings.joined(separator: "; "))
         } else {
-            lines.append("Hanging/vulnerable pieces: None")
+            lines.append("Undefended pieces: None")
         }
 
-        lines.append("King safety: White \(kingSafety.whiteStatus) (shield \(kingSafety.whitePawnShieldCount), attackers \(kingSafety.whiteNearbyAttackers)); Black \(kingSafety.blackStatus) (shield \(kingSafety.blackPawnShieldCount), attackers \(kingSafety.blackNearbyAttackers))")
+        lines.append("King safety: White \(kingSafety.whiteStatus) (pawn shield \(kingSafety.whitePawnShieldCount), nearby opposing pieces \(kingSafety.whiteNearbyAttackers)); Black \(kingSafety.blackStatus) (pawn shield \(kingSafety.blackPawnShieldCount), nearby opposing pieces \(kingSafety.blackNearbyAttackers))")
 
         var pawnNotes: [String] = []
         if !pawnStructure.whiteIsolated.isEmpty { pawnNotes.append("White isolated on \(pawnStructure.whiteIsolated.joined(separator: ", "))") }

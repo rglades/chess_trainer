@@ -22,13 +22,13 @@ final class HintPromptBuilderTests: XCTestCase {
             for: GroundedHintContext(analysis: analysis, features: features, sideToMove: .black, level: .nudge)
         )
         XCTAssertTrue(nudgePrompt.contains("C50 Italian Game"))
-        XCTAssertTrue(nudgePrompt.contains("DO NOT reveal the move Bc5"))
-        XCTAssertTrue(nudgePrompt.contains("Principal variation (SAN): Bc5 c3"))
+        XCTAssertTrue(nudgePrompt.contains("Avoid revealing the move Bc5"))
+        XCTAssertTrue(nudgePrompt.contains("Expected continuation (SAN): Bc5 c3"))
 
         let revealPrompt = HintPromptBuilder.buildPrompt(
             for: GroundedHintContext(analysis: analysis, features: features, sideToMove: .black, level: .reveal)
         )
-        XCTAssertTrue(revealPrompt.contains("Level 3 Full Explanation"))
-        XCTAssertTrue(revealPrompt.contains("state that Bc5 is the engine's recommended move"))
+        XCTAssertTrue(revealPrompt.contains("Level 3: Reveal"))
+        XCTAssertTrue(revealPrompt.contains("Clearly reveal Bc5 as the best move"))
     }
 }

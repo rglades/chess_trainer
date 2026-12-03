@@ -205,7 +205,39 @@ struct TestRunner {
                 for: GroundedHintContext(analysis: analysis, features: features, sideToMove: .black, level: .nudge)
             )
             try expect(prompt.contains("C50 Italian Game"), "Expected Italian Game in prompt")
-            try expect(prompt.contains("DO NOT reveal the move Bc5"), "Expected nudge constraint")
+            try expect(prompt.contains("Avoid revealing the move Bc5"), "Expected nudge constraint")
+        }
+
+        // 4b. Live FoundationModelsHintService (if Apple Intelligence is available)
+        await run("FoundationModelsHintService.liveHintGeneration") {
+            let service = StockfishService()
+            let hintService = FoundationModelsHintService(engine: service)
+            guard hintService.isModelAvailable else {
+                logLine("SKIP  FoundationModelsHintService (model unavailable)")
+                return
+            }
+
+            let fen = FENParser.convert(position: .standard)
+            let analysis = try await service.analyze(fen: fen, depth: 8, moveTimeMs: 400)
+            let features = FeatureExtractor.extract(position: .standard, recommendedMoveSAN: analysis.bestMoveSAN)
+
+            let nudge = try await hintService.generateHint(
+                context: GroundedHintContext(analysis: analysis, features: features, sideToMove: .white, level: .nudge)
+            )
+            try expect(!nudge.text.isEmpty, "Expected non-empty Level 1 hint")
+            logLine("  [LLM L1]: \(nudge.text)")
+
+            let idea = try await hintService.generateHint(
+                context: GroundedHintContext(analysis: analysis, features: features, sideToMove: .white, level: .idea)
+            )
+            try expect(!idea.text.isEmpty, "Expected non-empty Level 2 hint")
+            logLine("  [LLM L2]: \(idea.text)")
+
+            let reveal = try await hintService.generateHint(
+                context: GroundedHintContext(analysis: analysis, features: features, sideToMove: .white, level: .reveal)
+            )
+            try expect(!reveal.text.isEmpty, "Expected non-empty Level 3 hint")
+            logLine("  [LLM L3]: \(reveal.text)")
         }
 
         // 5. StockfishService (Live Engine)
@@ -276,6 +308,35 @@ struct TestRunner {
             }
             let afterUndo = await MainActor.run { controller.sanHistory }
             try expect(afterUndo.isEmpty, "Expected empty history after undo")
+        }
+
+        // 7. AIProviderConfig & MultiProviderHintService
+        await run("AIProvider.configAndSecretStoreRouting") {
+            let suiteName = "ChessTrainer.CLITests.\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: suiteName)!
+            defer { defaults.removePersistentDomain(forName: suiteName) }
+
+            let store = InMemorySecretStore()
+            let service = MultiProviderHintService(
+                engine: StockfishService(),
+                config: AIProviderConfig(kind: .openAI),
+                secretStore: store,
+                defaults: defaults
+            )
+
+            try expectEqual(service.isModelAvailable, false)
+            try service.saveAPIKey("sk-test-123", for: .openAI)
+            try expectEqual(service.hasAPIKey(for: .openAI), true)
+            try expectEqual(service.isModelAvailable, true)
+
+            let localConfig = AIProviderConfig(
+                kind: .localOpenAICompatible,
+                localBaseURL: "http://localhost:11434/v1",
+                localModel: "llama3.2"
+            )
+            service.updateConfig(localConfig)
+            try expectEqual(service.isModelAvailable, true)
+            try expectEqual(AIProviderConfig.load(from: defaults), localConfig)
         }
 
         logLine("\nSummary: \(passed) passed, \(failed) failed")

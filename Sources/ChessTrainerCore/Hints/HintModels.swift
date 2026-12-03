@@ -16,17 +16,17 @@ public enum HintLevel: Int, Sendable, CaseIterable, Comparable, Codable {
 
     public var title: String {
         switch self {
-        case .nudge: "Area Hint"
-        case .idea: "Strategic Idea"
-        case .reveal: "Best Move"
+        case .nudge: "Hint"
+        case .idea: "Positional"
+        case .reveal: "Reveal"
         }
     }
 
     public var buttonTitle: String {
         switch self {
-        case .nudge: "Hint (1/3: Area)"
-        case .idea: "More Hint (2/3: Idea)"
-        case .reveal: "Reveal Move (3/3)"
+        case .nudge: "Level 1: Hint"
+        case .idea: "Level 2: Positional"
+        case .reveal: "Level 3: Reveal"
         }
     }
 

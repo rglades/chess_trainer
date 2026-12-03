@@ -39,12 +39,13 @@ public final class GameController {
 
     // MARK: - Hint State
 
-    public let isHintAvailable: Bool
+    public private(set) var isHintAvailable: Bool
     public private(set) var currentHintLevel: HintLevel?
     public private(set) var currentHint: GraduatedHint?
     public private(set) var isGeneratingHint: Bool = false
     public private(set) var hintError: String?
 
+    private let multiProviderHintService: MultiProviderHintService?
     private var snapshots: [MoveSnapshot] = []
     private var cachedAnalysisFEN: String?
     private var cachedAnalysis: EngineAnalysis?
@@ -58,8 +59,9 @@ public final class GameController {
         difficulty: DifficultyConfig = DifficultyPreset.intermediate.config
     ) {
         self.engine = engine
-        let resolvedHintService = hintService ?? FoundationModelsHintService(engine: engine)
+        let resolvedHintService = hintService ?? MultiProviderHintService(engine: engine)
         self.hintService = resolvedHintService
+        self.multiProviderHintService = resolvedHintService as? MultiProviderHintService
         self.openingBook = openingBook
         self.difficulty = difficulty
         self.board = Board(position: .standard)
@@ -92,6 +94,59 @@ public final class GameController {
 
     public var hasMoreHints: Bool {
         currentHintLevel != .reveal
+    }
+
+    // MARK: - AI Provider Configuration
+
+    public var aiProviderConfig: AIProviderConfig {
+        multiProviderHintService?.config ?? AIProviderConfig()
+    }
+
+    public func hasSavedAPIKey(for kind: AIProviderKind) -> Bool {
+        multiProviderHintService?.hasAPIKey(for: kind) ?? false
+    }
+
+    public func updateAIProvider(_ config: AIProviderConfig, apiKey: String? = nil) throws {
+        guard let service = multiProviderHintService else { return }
+        if let apiKey, !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            try service.saveAPIKey(apiKey, for: config.kind)
+        }
+        service.updateConfig(config)
+        isHintAvailable = service.isModelAvailable
+        clearHintState()
+    }
+
+    public func clearAPIKey(for kind: AIProviderKind) {
+        guard let service = multiProviderHintService else { return }
+        service.deleteAPIKey(for: kind)
+        isHintAvailable = service.isModelAvailable
+    }
+
+    public func testAIProviderConnection(config: AIProviderConfig, apiKey: String? = nil) async -> Result<String, Error> {
+        guard let service = multiProviderHintService else {
+            return .failure(RemoteLLMError.emptyResponse)
+        }
+        do {
+            try updateAIProvider(config, apiKey: apiKey)
+        } catch {
+            return .failure(error)
+        }
+        if config.kind == .appleOnDevice {
+            return service.isModelAvailable
+                ? .success("Apple On-Device Foundation Models is available and ready.")
+                : .failure(RemoteLLMError.emptyResponse)
+        }
+        return await service.testConnection()
+    }
+
+    public func fetchLocalModels(baseURL: String) async throws -> [String] {
+        guard let service = multiProviderHintService else { return [] }
+        return try await service.fetchLocalModels(baseURL: baseURL)
+    }
+
+    public func fetchAIProviderModels(for kind: AIProviderKind, apiKey: String? = nil, baseURL: String? = nil) async throws -> [String] {
+        guard let service = multiProviderHintService else { return kind.presetModels }
+        return try await service.fetchModels(for: kind, apiKey: apiKey, baseURL: baseURL)
     }
 
     // MARK: - Game Actions
