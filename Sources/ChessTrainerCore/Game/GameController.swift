@@ -29,7 +29,7 @@ public final class GameController {
 
     private let engine: any ChessEngineProtocol
     private let hintService: any HintExplaining
-    private let openingBook: OpeningBook
+    private var openingBook: OpeningBook?
     private let defaults: UserDefaults
 
     // MARK: - Board & Game State
@@ -64,6 +64,7 @@ public final class GameController {
 
     private let multiProviderHintService: MultiProviderHintService?
     private var snapshots: [MoveSnapshot] = []
+    private var stateGeneration = 0
     private var cachedAnalysisFEN: String?
     private var cachedAnalysis: EngineAnalysis?
     private var cachedFeatures: PositionFeatures?
@@ -72,7 +73,7 @@ public final class GameController {
     public init(
         engine: any ChessEngineProtocol = StockfishService(),
         hintService: (any HintExplaining)? = nil,
-        openingBook: OpeningBook = .shared,
+        openingBook: OpeningBook? = nil,
         difficulty: DifficultyConfig? = nil,
         appearance: AppearanceSettings? = nil,
         defaults: UserDefaults = .standard
@@ -88,6 +89,17 @@ public final class GameController {
         self.board = Board(position: .standard)
         self.isHintAvailable = resolvedHintService.isModelAvailable
         updateDerivedState()
+
+        if openingBook == nil {
+            Task { [weak self] in
+                let loaded = await Task.detached(priority: .utility) {
+                    OpeningBook.shared
+                }.value
+                guard let self else { return }
+                self.openingBook = loaded
+                self.currentOpening = loaded.lookup(sanMoves: self.sanHistory)
+            }
+        }
     }
 
     public var currentPosition: Position {
@@ -103,7 +115,8 @@ public final class GameController {
     }
 
     public var canUndo: Bool {
-        !snapshots.isEmpty && !isEngineThinking
+        let minimumSnapshots = (playerColor == .black) ? 2 : 1
+        return snapshots.count >= minimumSnapshots && !isEngineThinking
     }
 
     public var nextHintButtonTitle: String {
@@ -171,6 +184,7 @@ public final class GameController {
     public func startNewGame(as color: Piece.Color? = nil, difficulty: DifficultyConfig? = nil) {
         engineTask?.cancel()
         engineTask = nil
+        stateGeneration += 1
 
         if let color {
             playerColor = color
@@ -217,6 +231,9 @@ public final class GameController {
 
     public func undoMove() {
         guard canUndo else { return }
+        engineTask?.cancel()
+        engineTask = nil
+        stateGeneration += 1
         clearHintState()
         selectedSquare = nil
         legalDestinations = []
@@ -364,6 +381,7 @@ public final class GameController {
     }
 
     private func finalizePlayerMove(_ move: Move, from start: Square, to end: Square) {
+        stateGeneration += 1
         snapshots.append(MoveSnapshot(board: board, san: move.san, from: start, to: end, evaluation: nil))
         syncMoveRecords()
         lastMove = (start, end)
@@ -376,47 +394,51 @@ public final class GameController {
     }
 
     private func triggerEngineMove() {
+        engineTask?.cancel()
         let fen = currentFEN
         let activeDifficulty = difficulty
         let playerSnapshotIndex = snapshots.count - 1
+        let expectedGen = stateGeneration
         isEngineThinking = true
 
         engineTask = Task { [weak self] in
             guard let self else { return }
             do {
                 let analysis = try await engine.bestMove(fen: fen, difficulty: activeDifficulty)
-                if Task.isCancelled { return }
-                await MainActor.run {
-                    // Record evaluation of the player's move (from the position right after it).
-                    if playerSnapshotIndex >= 0, playerSnapshotIndex < self.snapshots.count {
-                        self.snapshots[playerSnapshotIndex].evaluation = analysis.evaluation
-                        self.currentEvaluation = analysis.evaluation
-                        self.syncMoveRecords()
-                    }
-                    self.applyEngineMove(analysis)
+                guard !Task.isCancelled, self.stateGeneration == expectedGen else { return }
+
+                // Record evaluation of the player's move (from the position right after it).
+                if playerSnapshotIndex >= 0, playerSnapshotIndex < self.snapshots.count {
+                    self.snapshots[playerSnapshotIndex].evaluation = analysis.evaluation
+                    self.currentEvaluation = analysis.evaluation
+                    self.syncMoveRecords()
                 }
+                self.applyEngineMove(analysis)
 
                 // Evaluate the resulting position after the opponent's move so every move has an eval.
-                let afterOpponentFEN = await MainActor.run { self.currentFEN }
-                let gameOver = await MainActor.run { self.isGameOver }
-                let opponentSnapshotIndex = await MainActor.run { self.snapshots.count - 1 }
-                if !gameOver {
+                let afterOpponentFEN = self.currentFEN
+                let postEvalGen = self.stateGeneration
+                let opponentSnapshotIndex = self.snapshots.count - 1
+                if !self.isGameOver {
                     let postEvalAnalysis = try await engine.analyze(fen: afterOpponentFEN, depth: 10, moveTimeMs: 200)
-                    if Task.isCancelled { return }
-                    await MainActor.run {
-                        if opponentSnapshotIndex >= 0, opponentSnapshotIndex < self.snapshots.count {
-                            self.snapshots[opponentSnapshotIndex].evaluation = postEvalAnalysis.evaluation
-                            self.currentEvaluation = postEvalAnalysis.evaluation
-                            self.syncMoveRecords()
-                        }
+                    guard !Task.isCancelled,
+                          self.stateGeneration == postEvalGen,
+                          self.currentFEN == afterOpponentFEN,
+                          opponentSnapshotIndex >= 0,
+                          opponentSnapshotIndex < self.snapshots.count
+                    else {
+                        return
                     }
+                    self.snapshots[opponentSnapshotIndex].evaluation = postEvalAnalysis.evaluation
+                    self.currentEvaluation = postEvalAnalysis.evaluation
+                    self.syncMoveRecords()
                 }
+            } catch is CancellationError {
+                self.isEngineThinking = false
             } catch {
-                if Task.isCancelled { return }
-                await MainActor.run {
-                    self.isEngineThinking = false
-                    self.statusMessage = "Engine error: \(error.localizedDescription)"
-                }
+                guard !Task.isCancelled, self.stateGeneration == expectedGen else { return }
+                self.isEngineThinking = false
+                self.statusMessage = "Engine error: \(error.localizedDescription)"
             }
         }
     }
@@ -440,6 +462,7 @@ public final class GameController {
             executed = board.completePromotion(of: executed, to: promoted.kind)
         }
 
+        stateGeneration += 1
         snapshots.append(MoveSnapshot(board: board, san: executed.san, from: parsed.start, to: parsed.end, evaluation: nil))
         syncMoveRecords()
         lastMove = (parsed.start, parsed.end)
@@ -464,7 +487,7 @@ public final class GameController {
     }
 
     private func updateDerivedState() {
-        currentOpening = openingBook.lookup(sanMoves: sanHistory)
+        currentOpening = openingBook?.lookup(sanMoves: sanHistory)
 
         switch board.state {
         case .active:

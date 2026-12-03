@@ -27,17 +27,117 @@ public protocol ChessEngineProtocol: Sendable {
     func evaluateVariation(fen: String, moveSAN: String, depth: Int) async throws -> VariationEvaluation
 }
 
-/// Actor wrapping `ChessKitEngine.Engine(type: .stockfish)` to serialize UCI commands and responses.
+/// Actor wrapping `ChessKitEngine.Engine(type: .stockfish)` with an explicit FIFO exclusive queue
+/// so overlapping async callers never interleave UCI commands or steal `responseStream` events.
 public actor StockfishService: ChessEngineProtocol {
     private let engine: Engine
     private var isStarted = false
     private var lastAppliedDifficulty: DifficultyConfig?
 
+    // Non-reentrant FIFO mutex state
+    private var isBusy = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
     public init(loggingEnabled: Bool = false) {
         self.engine = Engine(type: .stockfish, loggingEnabled: loggingEnabled)
     }
 
+    private func withExclusiveAccess<T>(_ operation: () async throws -> T) async throws -> T {
+        if isBusy {
+            await withCheckedContinuation { continuation in
+                waiters.append(continuation)
+            }
+        }
+        isBusy = true
+        defer {
+            if !waiters.isEmpty {
+                let next = waiters.removeFirst()
+                next.resume()
+            } else {
+                isBusy = false
+            }
+        }
+        return try await operation()
+    }
+
     public func start() async throws {
+        try await withExclusiveAccess {
+            try await startLocked()
+        }
+    }
+
+    public func stop() async {
+        // Acquire exclusive access without throwing so any in-flight search finishes draining first.
+        if isBusy {
+            await withCheckedContinuation { continuation in
+                waiters.append(continuation)
+            }
+        }
+        isBusy = true
+        defer {
+            if !waiters.isEmpty {
+                let next = waiters.removeFirst()
+                next.resume()
+            } else {
+                isBusy = false
+            }
+        }
+        await engine.stop()
+        isStarted = false
+        lastAppliedDifficulty = nil
+    }
+
+    public func bestMove(fen: String, difficulty: DifficultyConfig) async throws -> EngineAnalysis {
+        try await withExclusiveAccess {
+            try await startLocked()
+            try await applyDifficultyLocked(difficulty)
+            return try await runSearchLocked(
+                fen: fen,
+                depth: difficulty.mode == .skillLevel ? difficulty.depthCap : nil,
+                moveTimeMs: difficulty.moveTimeMs
+            )
+        }
+    }
+
+    public func analyze(fen: String, depth: Int = 14, moveTimeMs: Int = 800) async throws -> EngineAnalysis {
+        try await withExclusiveAccess {
+            try await analyzeLocked(fen: fen, depth: depth, moveTimeMs: moveTimeMs)
+        }
+    }
+
+    public func evaluateVariation(fen: String, moveSAN: String, depth: Int = 10) async throws -> VariationEvaluation {
+        try await withExclusiveAccess {
+            guard let position = Position(fen: fen) else {
+                throw EngineError.invalidFEN(fen)
+            }
+            guard let move = Move(san: moveSAN, position: position) else {
+                throw EngineError.illegalMove(moveSAN)
+            }
+
+            var board = Board(position: position)
+            guard let executedMove = board.move(pieceAt: move.start, to: move.end) else {
+                throw EngineError.illegalMove(moveSAN)
+            }
+            if case .promotion = board.state, let promoted = move.promotedPiece {
+                _ = board.completePromotion(of: executedMove, to: promoted.kind)
+            }
+
+            let nextFEN = FENParser.convert(position: board.position)
+            let analysis = try await analyzeLocked(fen: nextFEN, depth: depth, moveTimeMs: 450)
+
+            return VariationEvaluation(
+                candidateMoveSAN: moveSAN,
+                evaluation: analysis.evaluation,
+                opponentBestReplySAN: analysis.bestMoveSAN.isEmpty ? nil : analysis.bestMoveSAN,
+                continuationSAN: analysis.principalVariationSAN,
+                depth: analysis.depth
+            )
+        }
+    }
+
+    // MARK: - Locked UCI Helpers (must only be called inside `withExclusiveAccess`)
+
+    private func startLocked() async throws {
         if isStarted, await engine.isRunning {
             return
         }
@@ -54,7 +154,7 @@ public actor StockfishService: ChessEngineProtocol {
                 while await !engine.isRunning {
                     try await Task.sleep(for: .milliseconds(5))
                 }
-                await configureNNUE()
+                await configureNNUELocked()
                 isStarted = true
                 return
             }
@@ -62,61 +162,14 @@ public actor StockfishService: ChessEngineProtocol {
         throw EngineError.engineStopped
     }
 
-    public func stop() async {
-        await engine.stop()
-        isStarted = false
-        lastAppliedDifficulty = nil
-    }
-
-    public func bestMove(fen: String, difficulty: DifficultyConfig) async throws -> EngineAnalysis {
-        try await start()
-        try await applyDifficulty(difficulty)
-        return try await runSearch(
-            fen: fen,
-            depth: difficulty.mode == .skillLevel ? difficulty.depthCap : nil,
-            moveTimeMs: difficulty.moveTimeMs
-        )
-    }
-
-    public func analyze(fen: String, depth: Int = 14, moveTimeMs: Int = 800) async throws -> EngineAnalysis {
-        try await start()
-        // Always analyze at full strength for objective hints/explanations.
+    private func analyzeLocked(fen: String, depth: Int, moveTimeMs: Int) async throws -> EngineAnalysis {
+        try await startLocked()
         let fullStrength = DifficultyPreset.maximum.config
-        try await applyDifficulty(fullStrength)
-        return try await runSearch(fen: fen, depth: depth, moveTimeMs: moveTimeMs)
+        try await applyDifficultyLocked(fullStrength)
+        return try await runSearchLocked(fen: fen, depth: depth, moveTimeMs: moveTimeMs)
     }
 
-    public func evaluateVariation(fen: String, moveSAN: String, depth: Int = 10) async throws -> VariationEvaluation {
-        guard let position = Position(fen: fen) else {
-            throw EngineError.invalidFEN(fen)
-        }
-        guard let move = Move(san: moveSAN, position: position) else {
-            throw EngineError.illegalMove(moveSAN)
-        }
-
-        var board = Board(position: position)
-        guard let executedMove = board.move(pieceAt: move.start, to: move.end) else {
-            throw EngineError.illegalMove(moveSAN)
-        }
-        if case .promotion = board.state, let promoted = move.promotedPiece {
-            _ = board.completePromotion(of: executedMove, to: promoted.kind)
-        }
-
-        let nextFEN = FENParser.convert(position: board.position)
-        let analysis = try await analyze(fen: nextFEN, depth: depth, moveTimeMs: 450)
-
-        return VariationEvaluation(
-            candidateMoveSAN: moveSAN,
-            evaluation: analysis.evaluation,
-            opponentBestReplySAN: analysis.bestMoveSAN.isEmpty ? nil : analysis.bestMoveSAN,
-            continuationSAN: analysis.principalVariationSAN,
-            depth: analysis.depth
-        )
-    }
-
-    // MARK: - Private UCI Helpers
-
-    private func configureNNUE() async {
+    private func configureNNUELocked() async {
         if let evalFile = Self.findNNUEURL(named: "nn-1111cefa1111") {
             await engine.send(command: .setoption(id: "EvalFile", value: evalFile.path))
         }
@@ -135,7 +188,7 @@ public actor StockfishService: ChessEngineProtocol {
         return Bundle.main.url(forResource: name, withExtension: "nnue")
     }
 
-    private func applyDifficulty(_ config: DifficultyConfig) async throws {
+    private func applyDifficultyLocked(_ config: DifficultyConfig) async throws {
         if lastAppliedDifficulty == config { return }
 
         switch config.mode {
@@ -160,7 +213,7 @@ public actor StockfishService: ChessEngineProtocol {
         throw EngineError.engineStopped
     }
 
-    private func runSearch(fen: String, depth: Int?, moveTimeMs: Int?) async throws -> EngineAnalysis {
+    private func runSearchLocked(fen: String, depth: Int?, moveTimeMs: Int?) async throws -> EngineAnalysis {
         guard let position = Position(fen: fen) else {
             throw EngineError.invalidFEN(fen)
         }
@@ -174,56 +227,64 @@ public actor StockfishService: ChessEngineProtocol {
         var bestDepth = 0
         var latestScore: EngineResponse.Info.Score?
         var latestPV: [String] = []
+        let engineRef = engine
 
-        for await response in stream {
-            switch response {
-            case let .info(info):
-                if let infoDepth = info.depth, infoDepth >= bestDepth {
-                    bestDepth = infoDepth
-                    if let score = info.score {
-                        latestScore = score
+        return try await withTaskCancellationHandler {
+            for await response in stream {
+                switch response {
+                case let .info(info):
+                    if let infoDepth = info.depth, infoDepth >= bestDepth {
+                        bestDepth = infoDepth
+                        if let score = info.score {
+                            latestScore = score
+                        }
+                        if let pv = info.pv, !pv.isEmpty {
+                            latestPV = pv
+                        }
+                    } else {
+                        if latestScore == nil, let score = info.score {
+                            latestScore = score
+                        }
+                        if latestPV.isEmpty, let pv = info.pv, !pv.isEmpty {
+                            latestPV = pv
+                        }
                     }
-                    if let pv = info.pv, !pv.isEmpty {
-                        latestPV = pv
+                case let .bestmove(bestUCI, _):
+                    try Task.checkCancellation()
+                    guard bestUCI != "(none)" else {
+                        throw EngineError.noBestMoveReturned
                     }
-                } else {
-                    if latestScore == nil, let score = info.score {
-                        latestScore = score
-                    }
-                    if latestPV.isEmpty, let pv = info.pv, !pv.isEmpty {
-                        latestPV = pv
-                    }
+                    let pvUCI = latestPV.isEmpty ? [bestUCI] : latestPV
+                    let pvSAN = Self.convertUCILineToSAN(uciMoves: pvUCI, startingPosition: position)
+                    let bestSAN = Self.convertUCIMoveToSAN(uciMove: bestUCI, in: position) ?? pvSAN.first ?? bestUCI
+
+                    let cpInt = latestScore?.cp.map { Int($0.rounded()) }
+                    let evaluation = EngineEvaluation.fromSideToMove(
+                        centipawns: cpInt,
+                        mate: latestScore?.mate,
+                        sideToMove: position.sideToMove
+                    )
+
+                    return EngineAnalysis(
+                        fen: fen,
+                        bestMoveUCI: bestUCI,
+                        bestMoveSAN: bestSAN,
+                        evaluation: evaluation,
+                        principalVariationUCI: pvUCI,
+                        principalVariationSAN: pvSAN,
+                        depth: max(bestDepth, 1)
+                    )
+                default:
+                    break
                 }
-            case let .bestmove(bestUCI, _):
-                guard bestUCI != "(none)" else {
-                    throw EngineError.noBestMoveReturned
-                }
-                let pvUCI = latestPV.isEmpty ? [bestUCI] : latestPV
-                let pvSAN = Self.convertUCILineToSAN(uciMoves: pvUCI, startingPosition: position)
-                let bestSAN = Self.convertUCIMoveToSAN(uciMove: bestUCI, in: position) ?? pvSAN.first ?? bestUCI
+            }
 
-                let cpInt = latestScore?.cp.map { Int($0.rounded()) }
-                let evaluation = EngineEvaluation.fromSideToMove(
-                    centipawns: cpInt,
-                    mate: latestScore?.mate,
-                    sideToMove: position.sideToMove
-                )
-
-                return EngineAnalysis(
-                    fen: fen,
-                    bestMoveUCI: bestUCI,
-                    bestMoveSAN: bestSAN,
-                    evaluation: evaluation,
-                    principalVariationUCI: pvUCI,
-                    principalVariationSAN: pvSAN,
-                    depth: max(bestDepth, 1)
-                )
-            default:
-                break
+            throw EngineError.engineStopped
+        } onCancel: {
+            Task {
+                await engineRef.send(command: .stop)
             }
         }
-
-        throw EngineError.engineStopped
     }
 
     // MARK: - UCI <-> SAN Conversion

@@ -24,7 +24,7 @@ public final class FoundationModelsHintService: HintExplaining, @unchecked Senda
     public func generateHint(context: GroundedHintContext) async throws -> GraduatedHint {
         guard isModelAvailable else {
             return EvaluationConflictGuard.validate(
-                explanation: HintPromptBuilder.buildPrompt(for: context),
+                explanation: deterministicFallback(for: context),
                 context: context
             )
         }

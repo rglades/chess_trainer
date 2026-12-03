@@ -263,6 +263,13 @@ struct TestRunner {
                 caughtIllegal = true
             }
             try expect(caughtIllegal, "Expected EngineError for illegal move Qh8")
+
+            // Concurrent Stockfish calls must serialize cleanly without interleaving.
+            async let a1 = service.analyze(fen: startFen, depth: 6, moveTimeMs: 250)
+            async let a2 = service.analyze(fen: mateFen, depth: 6, moveTimeMs: 250)
+            let (r1, r2) = try await (a1, a2)
+            try expect(Move(san: r1.bestMoveSAN, position: .standard) != nil, "Expected legal move for concurrent call 1")
+            try expectEqual(r2.bestMoveSAN, "Qxf7#")
         }
 
         // 6. GameController
@@ -316,6 +323,14 @@ struct TestRunner {
             }
             let afterUndo = await MainActor.run { controller.sanHistory }
             try expect(afterUndo.isEmpty, "Expected empty history after undo")
+
+            // When playing as Black, user cannot undo White's opening move.
+            await MainActor.run {
+                controller.startNewGame(as: .black)
+            }
+            try await Task.sleep(for: .milliseconds(80))
+            let blackCanUndoInitial = await MainActor.run { controller.canUndo }
+            try expectEqual(blackCanUndoInitial, false)
         }
 
         // 7. AIProviderConfig & MultiProviderHintService
@@ -358,6 +373,24 @@ struct TestRunner {
             try expectEqual(DifficultyConfig.load(from: defaults), level5)
             try expectEqual(DifficultyPreset.allCases.count, 8)
             try expect([Piece.Color.white, Piece.Color.black].contains(PlayerColorChoice.random.resolve()), "Expected valid random color")
+
+            // URL validation for local LLM endpoints
+            _ = try RemoteHintClients.validatedEndpointURL(baseURL: "http://localhost:11434/v1", path: "/models")
+            var rejectedRemoteHTTP = false
+            do {
+                _ = try RemoteHintClients.validatedEndpointURL(baseURL: "http://example.com/v1", path: "/models")
+            } catch RemoteLLMError.nonLocalPlaintextURL {
+                rejectedRemoteHTTP = true
+            }
+            try expect(rejectedRemoteHTTP, "Expected rejection of non-local plaintext http://")
+
+            var rejectedFileScheme = false
+            do {
+                _ = try RemoteHintClients.validatedEndpointURL(baseURL: "file:///etc/passwd", path: "/models")
+            } catch RemoteLLMError.invalidURL {
+                rejectedFileScheme = true
+            }
+            try expect(rejectedFileScheme, "Expected rejection of file:// scheme")
         }
 
         logLine("\nSummary: \(passed) passed, \(failed) failed")
