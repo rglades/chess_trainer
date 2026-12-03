@@ -27,12 +27,32 @@ public protocol ChessEngineProtocol: Sendable {
     func evaluateVariation(fen: String, moveSAN: String, depth: Int) async throws -> VariationEvaluation
 }
 
-/// Actor wrapping `ChessKitEngine.Engine(type: .stockfish)` with an explicit FIFO exclusive queue
-/// so overlapping async callers never interleave UCI commands or steal `responseStream` events.
+/// Actor wrapping `ChessKitEngine.Engine(type: .stockfish)` with:
+/// 1. An explicit FIFO exclusive queue so overlapping callers never interleave UCI commands.
+/// 2. A single uncancellable background `readerTask` over `engine.responseStream`, so cancelling
+///    a caller's `Task` never terminates the underlying `AsyncStream`.
 public actor StockfishService: ChessEngineProtocol {
+    private struct SearchResult: Sendable {
+        let bestUCI: String
+        let depth: Int
+        let score: EngineResponse.Info.Score?
+        let pv: [String]
+    }
+
+    private struct ActiveSearchState {
+        var bestDepth: Int = 0
+        var latestScore: EngineResponse.Info.Score?
+        var latestPV: [String] = []
+        let continuation: CheckedContinuation<SearchResult, Error>
+    }
+
     private let engine: Engine
     private var isStarted = false
     private var lastAppliedDifficulty: DifficultyConfig?
+    private var readerTask: Task<Void, Never>?
+
+    private var readyWaiter: CheckedContinuation<Void, Error>?
+    private var activeSearch: ActiveSearchState?
 
     // Non-reentrant FIFO mutex state
     private var isBusy = false
@@ -67,7 +87,6 @@ public actor StockfishService: ChessEngineProtocol {
     }
 
     public func stop() async {
-        // Acquire exclusive access without throwing so any in-flight search finishes draining first.
         if isBusy {
             await withCheckedContinuation { continuation in
                 waiters.append(continuation)
@@ -82,6 +101,9 @@ public actor StockfishService: ChessEngineProtocol {
                 isBusy = false
             }
         }
+        readerTask?.cancel()
+        readerTask = nil
+        handleStreamEnded()
         await engine.stop()
         isStarted = false
         lastAppliedDifficulty = nil
@@ -135,31 +157,99 @@ public actor StockfishService: ChessEngineProtocol {
         }
     }
 
+    // MARK: - Single Uncancellable Stream Reader
+
+    private func handleResponse(_ response: EngineResponse) {
+        switch response {
+        case .readyok:
+            if let waiter = readyWaiter {
+                readyWaiter = nil
+                waiter.resume()
+            }
+        case let .info(info):
+            guard var search = activeSearch else { return }
+            if let infoDepth = info.depth, infoDepth >= search.bestDepth {
+                search.bestDepth = infoDepth
+                if let score = info.score {
+                    search.latestScore = score
+                }
+                if let pv = info.pv, !pv.isEmpty {
+                    search.latestPV = pv
+                }
+            } else {
+                if search.latestScore == nil, let score = info.score {
+                    search.latestScore = score
+                }
+                if search.latestPV.isEmpty, let pv = info.pv, !pv.isEmpty {
+                    search.latestPV = pv
+                }
+            }
+            activeSearch = search
+        case let .bestmove(bestUCI, _):
+            if let search = activeSearch {
+                activeSearch = nil
+                search.continuation.resume(
+                    returning: SearchResult(
+                        bestUCI: bestUCI,
+                        depth: search.bestDepth,
+                        score: search.latestScore,
+                        pv: search.latestPV
+                    )
+                )
+            }
+        default:
+            break
+        }
+    }
+
+    private func handleStreamEnded() {
+        if let waiter = readyWaiter {
+            readyWaiter = nil
+            waiter.resume(throwing: EngineError.engineStopped)
+        }
+        if let search = activeSearch {
+            activeSearch = nil
+            search.continuation.resume(throwing: EngineError.engineStopped)
+        }
+    }
+
+    private func waitForReadyLocked() async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            readyWaiter = continuation
+        }
+    }
+
     // MARK: - Locked UCI Helpers (must only be called inside `withExclusiveAccess`)
 
     private func startLocked() async throws {
-        if isStarted, await engine.isRunning {
+        if isStarted, await engine.isRunning, readerTask != nil {
             return
         }
+
+        readerTask?.cancel()
+        readerTask = nil
 
         await engine.start()
         guard let stream = await engine.responseStream else {
             throw EngineError.engineStopped
         }
 
-        // ChessKitEngine sends `.uci` and `.isready` automatically during start().
-        // Wait for `.readyok` and initial setup completion.
-        for await response in stream {
-            if case .readyok = response {
-                while await !engine.isRunning {
-                    try await Task.sleep(for: .milliseconds(5))
-                }
-                await configureNNUELocked(stream: stream)
-                isStarted = true
-                return
+        // Launch a single detached reader task that outlives individual cancelled searches.
+        let task = Task { [weak self] in
+            for await response in stream {
+                await self?.handleResponse(response)
             }
+            await self?.handleStreamEnded()
         }
-        throw EngineError.engineStopped
+        readerTask = task
+
+        // Wait for ChessKitEngine's initial `.uci` -> `.isready` -> `.readyok` handshake.
+        try await waitForReadyLocked()
+        while await !engine.isRunning {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        await configureNNUELocked()
+        isStarted = true
     }
 
     private func analyzeLocked(fen: String, depth: Int, moveTimeMs: Int) async throws -> EngineAnalysis {
@@ -169,7 +259,7 @@ public actor StockfishService: ChessEngineProtocol {
         return try await runSearchLocked(fen: fen, depth: depth, moveTimeMs: moveTimeMs)
     }
 
-    private func configureNNUELocked(stream: AsyncStream<EngineResponse>) async {
+    private func configureNNUELocked() async {
         if let evalFile = Self.findNNUEURL(named: "nn-1111cefa1111") {
             await engine.send(command: .setoption(id: "EvalFile", value: evalFile.path))
         }
@@ -177,11 +267,7 @@ public actor StockfishService: ChessEngineProtocol {
             await engine.send(command: .setoption(id: "EvalFileSmall", value: evalSmall.path))
         }
         await engine.send(command: .isready)
-        for await response in stream {
-            if case .readyok = response {
-                return
-            }
-        }
+        try? await waitForReadyLocked()
     }
 
     private static func findNNUEURL(named name: String) -> URL? {
@@ -207,90 +293,56 @@ public actor StockfishService: ChessEngineProtocol {
         }
 
         await engine.send(command: .isready)
-        guard let stream = await engine.responseStream else {
-            throw EngineError.engineStopped
-        }
-        for await response in stream {
-            if case .readyok = response {
-                lastAppliedDifficulty = config
-                return
-            }
-        }
-        throw EngineError.engineStopped
+        try await waitForReadyLocked()
+        lastAppliedDifficulty = config
     }
 
     private func runSearchLocked(fen: String, depth: Int?, moveTimeMs: Int?) async throws -> EngineAnalysis {
         guard let position = Position(fen: fen) else {
             throw EngineError.invalidFEN(fen)
         }
-        guard let stream = await engine.responseStream else {
-            throw EngineError.engineStopped
-        }
+
+        try Task.checkCancellation()
 
         await engine.send(command: .position(.fen(fen)))
         await engine.send(command: .go(depth: depth, movetime: moveTimeMs))
 
-        var bestDepth = 0
-        var latestScore: EngineResponse.Info.Score?
-        var latestPV: [String] = []
         let engineRef = engine
-
-        return try await withTaskCancellationHandler {
-            for await response in stream {
-                switch response {
-                case let .info(info):
-                    if let infoDepth = info.depth, infoDepth >= bestDepth {
-                        bestDepth = infoDepth
-                        if let score = info.score {
-                            latestScore = score
-                        }
-                        if let pv = info.pv, !pv.isEmpty {
-                            latestPV = pv
-                        }
-                    } else {
-                        if latestScore == nil, let score = info.score {
-                            latestScore = score
-                        }
-                        if latestPV.isEmpty, let pv = info.pv, !pv.isEmpty {
-                            latestPV = pv
-                        }
-                    }
-                case let .bestmove(bestUCI, _):
-                    try Task.checkCancellation()
-                    guard bestUCI != "(none)" else {
-                        throw EngineError.noBestMoveReturned
-                    }
-                    let pvUCI = latestPV.isEmpty ? [bestUCI] : latestPV
-                    let pvSAN = Self.convertUCILineToSAN(uciMoves: pvUCI, startingPosition: position)
-                    let bestSAN = Self.convertUCIMoveToSAN(uciMove: bestUCI, in: position) ?? pvSAN.first ?? bestUCI
-
-                    let cpInt = latestScore?.cp.map { Int($0.rounded()) }
-                    let evaluation = EngineEvaluation.fromSideToMove(
-                        centipawns: cpInt,
-                        mate: latestScore?.mate,
-                        sideToMove: position.sideToMove
-                    )
-
-                    return EngineAnalysis(
-                        fen: fen,
-                        bestMoveUCI: bestUCI,
-                        bestMoveSAN: bestSAN,
-                        evaluation: evaluation,
-                        principalVariationUCI: pvUCI,
-                        principalVariationSAN: pvSAN,
-                        depth: max(bestDepth, 1)
-                    )
-                default:
-                    break
-                }
+        let result: SearchResult = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                activeSearch = ActiveSearchState(continuation: continuation)
             }
-
-            throw EngineError.engineStopped
         } onCancel: {
             Task {
                 await engineRef.send(command: .stop)
             }
         }
+
+        try Task.checkCancellation()
+        guard result.bestUCI != "(none)" else {
+            throw EngineError.noBestMoveReturned
+        }
+
+        let pvUCI = result.pv.isEmpty ? [result.bestUCI] : result.pv
+        let pvSAN = Self.convertUCILineToSAN(uciMoves: pvUCI, startingPosition: position)
+        let bestSAN = Self.convertUCIMoveToSAN(uciMove: result.bestUCI, in: position) ?? pvSAN.first ?? result.bestUCI
+
+        let cpInt = result.score?.cp.map { Int($0.rounded()) }
+        let evaluation = EngineEvaluation.fromSideToMove(
+            centipawns: cpInt,
+            mate: result.score?.mate,
+            sideToMove: position.sideToMove
+        )
+
+        return EngineAnalysis(
+            fen: fen,
+            bestMoveUCI: result.bestUCI,
+            bestMoveSAN: bestSAN,
+            evaluation: evaluation,
+            principalVariationUCI: pvUCI,
+            principalVariationSAN: pvSAN,
+            depth: max(result.depth, 1)
+        )
     }
 
     // MARK: - UCI <-> SAN Conversion

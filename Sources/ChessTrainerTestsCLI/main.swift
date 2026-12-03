@@ -270,6 +270,17 @@ struct TestRunner {
             let (r1, r2) = try await (a1, a2)
             try expect(Move(san: r1.bestMoveSAN, position: .standard) != nil, "Expected legal move for concurrent call 1")
             try expectEqual(r2.bestMoveSAN, "Qxf7#")
+
+            // Cancelling a search mid-flight must NOT kill the stream for the next search.
+            let cancelledTask = Task {
+                try await service.analyze(fen: startFen, depth: 18, moveTimeMs: 2000)
+            }
+            try await Task.sleep(for: .milliseconds(25))
+            cancelledTask.cancel()
+            _ = try? await cancelledTask.value
+
+            let afterCancel = try await service.analyze(fen: mateFen, depth: 6, moveTimeMs: 300)
+            try expectEqual(afterCancel.bestMoveSAN, "Qxf7#")
         }
 
         // 6. GameController
