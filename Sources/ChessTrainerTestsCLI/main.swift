@@ -281,6 +281,21 @@ struct TestRunner {
 
             let afterCancel = try await service.analyze(fen: mateFen, depth: 6, moveTimeMs: 300)
             try expectEqual(afterCancel.bestMoveSAN, "Qxf7#")
+
+            // Simulate 8 full alternating bestMove(level7) + analyze(depth 10) cycles to verify
+            // difficulty-switching `isready` handshakes never race or drop responses.
+            var simBoard = Board(position: .standard)
+            for _ in 0..<8 {
+                let fen = FENParser.convert(position: simBoard.position)
+                let moveRes = try await service.bestMove(fen: fen, difficulty: DifficultyPreset.level7.config)
+                guard let parsed = EngineLANParser.parse(move: moveRes.bestMoveUCI, for: simBoard.position.sideToMove, in: simBoard.position),
+                      simBoard.move(pieceAt: parsed.start, to: parsed.end) != nil
+                else {
+                    throw TestFailure(description: "Invalid move \(moveRes.bestMoveUCI) in stress loop")
+                }
+                let postFen = FENParser.convert(position: simBoard.position)
+                _ = try await service.analyze(fen: postFen, depth: 10, moveTimeMs: 80)
+            }
         }
 
         // 6. GameController

@@ -29,8 +29,9 @@ public protocol ChessEngineProtocol: Sendable {
 
 /// Actor wrapping `ChessKitEngine.Engine(type: .stockfish)` with:
 /// 1. An explicit FIFO exclusive queue so overlapping callers never interleave UCI commands.
-/// 2. A single uncancellable background `readerTask` over `engine.responseStream`, so cancelling
-///    a caller's `Task` never terminates the underlying `AsyncStream`.
+/// 2. A single uncancellable background `readerTask` over `engine.responseStream`.
+/// 3. Pre-send state arming + watchdog recovery so fast `.readyok`/`.bestmove` replies arriving
+///    during `await engine.send(...)` or `NSPipe` chunk boundaries in `ChessKitEngine` never hang.
 public actor StockfishService: ChessEngineProtocol {
     private struct SearchResult: Sendable {
         let bestUCI: String
@@ -39,20 +40,22 @@ public actor StockfishService: ChessEngineProtocol {
         let pv: [String]
     }
 
-    private struct ActiveSearchState {
-        var bestDepth: Int = 0
-        var latestScore: EngineResponse.Info.Score?
-        var latestPV: [String] = []
-        let continuation: CheckedContinuation<SearchResult, Error>
-    }
-
     private let engine: Engine
     private var isStarted = false
     private var lastAppliedDifficulty: DifficultyConfig?
     private var readerTask: Task<Void, Never>?
 
+    // Race-free `isready` tracking
+    private var unconsumedReadyCount = 0
     private var readyWaiter: CheckedContinuation<Void, Error>?
-    private var activeSearch: ActiveSearchState?
+
+    // Race-free `go` -> `bestmove` tracking
+    private var isSearching = false
+    private var searchBestDepth = 0
+    private var searchLatestScore: EngineResponse.Info.Score?
+    private var searchLatestPV: [String] = []
+    private var completedSearchResult: SearchResult?
+    private var searchWaiter: CheckedContinuation<SearchResult, Error>?
 
     // Non-reentrant FIFO mutex state
     private var isBusy = false
@@ -165,57 +168,106 @@ public actor StockfishService: ChessEngineProtocol {
             if let waiter = readyWaiter {
                 readyWaiter = nil
                 waiter.resume()
+            } else {
+                unconsumedReadyCount += 1
             }
+
+            // If a watchdog sent `.isready` because `ChessKitEngine` split a `bestmove` across
+            // two pipe reads, Stockfish replying `.readyok` proves the search has already finished!
+            if isSearching, let waiter = searchWaiter, let fallbackMove = searchLatestPV.first {
+                let result = SearchResult(
+                    bestUCI: fallbackMove,
+                    depth: searchBestDepth,
+                    score: searchLatestScore,
+                    pv: searchLatestPV
+                )
+                isSearching = false
+                searchWaiter = nil
+                waiter.resume(returning: result)
+            }
+
         case let .info(info):
-            guard var search = activeSearch else { return }
-            if let infoDepth = info.depth, infoDepth >= search.bestDepth {
-                search.bestDepth = infoDepth
+            guard isSearching else { return }
+            if let infoDepth = info.depth, infoDepth >= searchBestDepth {
+                searchBestDepth = infoDepth
                 if let score = info.score {
-                    search.latestScore = score
+                    searchLatestScore = score
                 }
                 if let pv = info.pv, !pv.isEmpty {
-                    search.latestPV = pv
+                    searchLatestPV = pv
                 }
             } else {
-                if search.latestScore == nil, let score = info.score {
-                    search.latestScore = score
+                if searchLatestScore == nil, let score = info.score {
+                    searchLatestScore = score
                 }
-                if search.latestPV.isEmpty, let pv = info.pv, !pv.isEmpty {
-                    search.latestPV = pv
+                if searchLatestPV.isEmpty, let pv = info.pv, !pv.isEmpty {
+                    searchLatestPV = pv
                 }
             }
-            activeSearch = search
+
         case let .bestmove(bestUCI, _):
-            if let search = activeSearch {
-                activeSearch = nil
-                search.continuation.resume(
-                    returning: SearchResult(
-                        bestUCI: bestUCI,
-                        depth: search.bestDepth,
-                        score: search.latestScore,
-                        pv: search.latestPV
-                    )
-                )
+            guard isSearching else { return }
+            let result = SearchResult(
+                bestUCI: bestUCI,
+                depth: searchBestDepth,
+                score: searchLatestScore,
+                pv: searchLatestPV
+            )
+            isSearching = false
+            if let waiter = searchWaiter {
+                searchWaiter = nil
+                waiter.resume(returning: result)
+            } else {
+                completedSearchResult = result
             }
+
         default:
             break
         }
     }
 
     private func handleStreamEnded() {
+        isSearching = false
         if let waiter = readyWaiter {
             readyWaiter = nil
             waiter.resume(throwing: EngineError.engineStopped)
         }
-        if let search = activeSearch {
-            activeSearch = nil
-            search.continuation.resume(throwing: EngineError.engineStopped)
+        if let waiter = searchWaiter {
+            searchWaiter = nil
+            waiter.resume(throwing: EngineError.engineStopped)
         }
     }
 
-    private func waitForReadyLocked() async throws {
+    /// Sends `.isready` (or awaits an in-flight handshake) without any suspension race,
+    /// retrying `.isready` automatically if a pipe read ever splits `readyok\n`.
+    private func sendAndWaitForReadyLocked(sendIsReady: Bool) async throws {
+        if sendIsReady {
+            unconsumedReadyCount = 0
+            await engine.send(command: .isready)
+        }
+
+        if unconsumedReadyCount > 0 {
+            unconsumedReadyCount -= 1
+            return
+        }
+
+        let engineRef = engine
+        let watchdog = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(800))
+                if Task.isCancelled { break }
+                await engineRef.send(command: .isready)
+            }
+        }
+        defer { watchdog.cancel() }
+
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            readyWaiter = continuation
+            if self.unconsumedReadyCount > 0 {
+                self.unconsumedReadyCount -= 1
+                continuation.resume()
+            } else {
+                self.readyWaiter = continuation
+            }
         }
     }
 
@@ -228,13 +280,14 @@ public actor StockfishService: ChessEngineProtocol {
 
         readerTask?.cancel()
         readerTask = nil
+        unconsumedReadyCount = 0
 
         await engine.start()
         guard let stream = await engine.responseStream else {
             throw EngineError.engineStopped
         }
 
-        // Launch a single detached reader task that outlives individual cancelled searches.
+        // Launch a single background reader task that outlives individual cancelled searches.
         let task = Task { [weak self] in
             for await response in stream {
                 await self?.handleResponse(response)
@@ -244,7 +297,7 @@ public actor StockfishService: ChessEngineProtocol {
         readerTask = task
 
         // Wait for ChessKitEngine's initial `.uci` -> `.isready` -> `.readyok` handshake.
-        try await waitForReadyLocked()
+        try await sendAndWaitForReadyLocked(sendIsReady: false)
         while await !engine.isRunning {
             try await Task.sleep(for: .milliseconds(5))
         }
@@ -266,8 +319,7 @@ public actor StockfishService: ChessEngineProtocol {
         if let evalSmall = Self.findNNUEURL(named: "nn-37f18f62d772") {
             await engine.send(command: .setoption(id: "EvalFileSmall", value: evalSmall.path))
         }
-        await engine.send(command: .isready)
-        try? await waitForReadyLocked()
+        try? await sendAndWaitForReadyLocked(sendIsReady: true)
     }
 
     private static func findNNUEURL(named name: String) -> URL? {
@@ -292,8 +344,7 @@ public actor StockfishService: ChessEngineProtocol {
             await engine.send(command: .setoption(id: "Skill Level", value: "\(config.skillLevel)"))
         }
 
-        await engine.send(command: .isready)
-        try await waitForReadyLocked()
+        try await sendAndWaitForReadyLocked(sendIsReady: true)
         lastAppliedDifficulty = config
     }
 
@@ -304,13 +355,37 @@ public actor StockfishService: ChessEngineProtocol {
 
         try Task.checkCancellation()
 
+        // Arm search state BEFORE `await engine.send(...)` so fast `.info`/`.bestmove` replies
+        // arriving during the send suspension are never missed!
+        isSearching = true
+        searchBestDepth = 0
+        searchLatestScore = nil
+        searchLatestPV = []
+        completedSearchResult = nil
+        searchWaiter = nil
+
         await engine.send(command: .position(.fen(fen)))
         await engine.send(command: .go(depth: depth, movetime: moveTimeMs))
 
         let engineRef = engine
+        let watchdogDelayMs = max(moveTimeMs ?? 1200, 400) + 1500
+        let watchdog = Task {
+            try? await Task.sleep(for: .milliseconds(watchdogDelayMs))
+            guard !Task.isCancelled else { return }
+            // Force Stockfish to finish & reply `.readyok` in case `EngineMessenger` split `bestmove\n`.
+            await engineRef.send(command: .stop)
+            await engineRef.send(command: .isready)
+        }
+        defer { watchdog.cancel() }
+
         let result: SearchResult = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                activeSearch = ActiveSearchState(continuation: continuation)
+                if let alreadyDone = self.completedSearchResult {
+                    self.completedSearchResult = nil
+                    continuation.resume(returning: alreadyDone)
+                } else {
+                    self.searchWaiter = continuation
+                }
             }
         } onCancel: {
             Task {
