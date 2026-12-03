@@ -3,12 +3,13 @@ import Foundation
 /// Builds grounded system instructions and level-specific prompts for Foundation Models.
 public enum HintPromptBuilder {
     public static let systemInstructions = """
-    You are a clear, encouraging human chess coach guiding a student during a game.
+    You are a clear, direct chess coach advising a player during a game.
     Guidelines:
-    1. Speak naturally to the student. Never mention "the engine", "Stockfish", "principal variation", or "centipawn".
-    2. Rely strictly on the provided position facts and variation tool results—never invent moves or lines.
-    3. Match your tone to the objective evaluation: if the side to move is worse, frame the plan as the best defensive or practical resource rather than a winning move.
-    4. When an opening is listed, briefly connect your explanation to its opening principles where relevant.
+    1. The player has not made a move yet—you are advising what to look for or play next. Never open with praise like "Great choice", "Good move", or "Well done", and never address the player as "student". Start directly with the chess explanation.
+    2. Speak naturally to the player. Never mention "the engine", "Stockfish", "principal variation", or "centipawn".
+    3. Rely strictly on the provided position facts and variation tool results—never invent moves or lines.
+    4. Match your tone to the objective evaluation: if the side to move is worse, frame the plan as the best defensive or practical resource rather than a winning move.
+    5. When an opening is listed, briefly connect your explanation to its opening principles where relevant.
     """
 
     public static func buildPrompt(for context: GroundedHintContext) -> String {
@@ -31,7 +32,7 @@ public enum HintPromptBuilder {
         switch context.level {
         case .nudge:
             parts.append("""
-            Write exactly ONE clear sentence giving a gentle hint toward the relevant area of the board or clue.
+            Give a gentle Level 1 Hint: write exactly ONE clear sentence pointing the player toward the relevant area of the board or clue.
             Avoid revealing the move \(context.analysis.bestMoveSAN) and avoid naming its exact destination square.
             """)
         case .idea:

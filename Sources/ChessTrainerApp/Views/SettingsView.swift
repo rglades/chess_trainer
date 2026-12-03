@@ -6,8 +6,10 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     let controller: GameController
 
-    // Game & Engine Difficulty State
-    @State private var selectedColor: Piece.Color
+    // Appearance State
+    @State private var appearance: AppearanceSettings
+
+    // Engine Difficulty State
     @State private var selectedPreset: DifficultyPreset
     @State private var useCustomSettings = false
     @State private var mode: DifficultyMode
@@ -17,20 +19,19 @@ struct SettingsView: View {
     @State private var useDepthCap: Bool
     @State private var moveTimeMs: Double
 
-    // AI Coach Provider State
+    // Local AI Coach State
     @State private var providerConfig: AIProviderConfig
-    @State private var apiKeyInput: String = ""
-    @State private var hasSavedKey: Bool = false
-    @State private var fetchedModelsByKind: [AIProviderKind: [String]] = [:]
+    @State private var discoveredLocalModels: [String] = []
     @State private var isFetchingModels = false
     @State private var isTestingConnection = false
     @State private var statusBanner: (isError: Bool, message: String)?
 
     init(controller: GameController) {
         self.controller = controller
+        _appearance = State(initialValue: controller.appearance)
+
         let cfg = controller.difficulty
-        _selectedColor = State(initialValue: controller.playerColor)
-        _selectedPreset = State(initialValue: cfg.preset ?? .intermediate)
+        _selectedPreset = State(initialValue: cfg.preset ?? .level3)
         _useCustomSettings = State(initialValue: cfg.preset == nil)
         _mode = State(initialValue: cfg.mode)
         _eloValue = State(initialValue: Double(cfg.elo))
@@ -38,17 +39,15 @@ struct SettingsView: View {
         _depthCap = State(initialValue: cfg.depthCap ?? 8)
         _useDepthCap = State(initialValue: cfg.depthCap != nil)
         _moveTimeMs = State(initialValue: Double(cfg.moveTimeMs))
-
-        let aiCfg = controller.aiProviderConfig
-        _providerConfig = State(initialValue: aiCfg)
-        _hasSavedKey = State(initialValue: controller.hasSavedAPIKey(for: aiCfg.kind))
+        _providerConfig = State(initialValue: controller.aiProviderConfig)
     }
 
     var body: some View {
         NavigationStack {
             Form {
+                appearanceSection
                 aiCoachSection
-                gameAndDifficultySection
+                engineDifficultySection
             }
             .formStyle(.grouped)
             .navigationTitle("Settings")
@@ -57,40 +56,87 @@ struct SettingsView: View {
                     Button("Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    HStack(spacing: 12) {
-                        Button("Save") {
-                            saveProviderOnly()
-                            controller.difficulty = resolvedDifficultyConfig
-                            dismiss()
-                        }
-                        Button("New Game") {
-                            saveProviderOnly()
-                            controller.startNewGame(as: selectedColor, difficulty: resolvedDifficultyConfig)
-                            dismiss()
-                        }
-                        .buttonStyle(.borderedProminent)
+                    Button("Save") {
+                        controller.updateAppearance(appearance)
+                        controller.updateDifficulty(resolvedDifficultyConfig)
+                        controller.updateAIProvider(providerConfig)
+                        dismiss()
                     }
+                    .buttonStyle(.borderedProminent)
                 }
             }
         }
         #if os(macOS)
-        .frame(minWidth: 520, minHeight: 580)
+        .frame(minWidth: 500, minHeight: 580)
         #endif
+    }
+
+    // MARK: - Appearance Section
+
+    @ViewBuilder
+    private var appearanceSection: some View {
+        Section("Board & Pieces Appearance") {
+            Picker("Board Theme", selection: $appearance.boardTheme) {
+                ForEach(BoardTheme.allCases) { theme in
+                    Text(theme.displayName).tag(theme)
+                }
+            }
+
+            Picker("Piece Style", selection: $appearance.pieceStyle) {
+                ForEach(PieceStyle.allCases) { style in
+                    Text(style.displayName).tag(style)
+                }
+            }
+
+            // Live mini board + piece preview
+            HStack(spacing: 12) {
+                Text("Preview")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                HStack(spacing: 0) {
+                    let previewPieces: [Piece] = [
+                        Piece(.king, color: .white, square: .e1),
+                        Piece(.queen, color: .white, square: .d1),
+                        Piece(.knight, color: .black, square: .g8),
+                        Piece(.rook, color: .black, square: .a8)
+                    ]
+                    let light = Color(
+                        red: appearance.boardTheme.lightColorRGB.red,
+                        green: appearance.boardTheme.lightColorRGB.green,
+                        blue: appearance.boardTheme.lightColorRGB.blue
+                    )
+                    let dark = Color(
+                        red: appearance.boardTheme.darkColorRGB.red,
+                        green: appearance.boardTheme.darkColorRGB.green,
+                        blue: appearance.boardTheme.darkColorRGB.blue
+                    )
+                    ForEach(Array(previewPieces.enumerated()), id: \.offset) { idx, piece in
+                        ZStack {
+                            Rectangle()
+                                .fill(idx % 2 == 0 ? light : dark)
+                            PieceGlyphView(piece: piece, style: appearance.pieceStyle, size: 34)
+                        }
+                        .frame(width: 36, height: 36)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.15), lineWidth: 1))
+            }
+        }
     }
 
     // MARK: - AI Coach Section
 
     @ViewBuilder
     private var aiCoachSection: some View {
-        Section("AI Coach Model") {
+        Section("AI Coach Model (100% Local)") {
             Picker("Provider", selection: $providerConfig.kind) {
                 ForEach(AIProviderKind.allCases) { kind in
                     Text(kind.displayName).tag(kind)
                 }
             }
-            .onChange(of: providerConfig.kind) { _, newKind in
-                apiKeyInput = ""
-                hasSavedKey = controller.hasSavedAPIKey(for: newKind)
+            .onChange(of: providerConfig.kind) { _, _ in
                 statusBanner = nil
             }
 
@@ -128,31 +174,41 @@ struct SettingsView: View {
                     .controlSize(.small)
                 }
 
-                modelEntryRow(
-                    kind: .localOpenAICompatible,
-                    modelBinding: $providerConfig.localModel
-                )
+                let availableModels = availableLocalModels
+                HStack(spacing: 8) {
+                    TextField("Model ID", text: $providerConfig.localModel)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                        .autocorrectionDisabled()
 
-            case .openAI:
-                cloudProviderFields(
-                    kind: .openAI,
-                    modelBinding: $providerConfig.openAIModel,
-                    consoleURL: AIProviderKind.openAI.consoleURL
-                )
+                    Menu("Choose") {
+                        ForEach(availableModels, id: \.self) { model in
+                            Button {
+                                providerConfig.localModel = model
+                            } label: {
+                                if model == providerConfig.localModel {
+                                    Label(model, systemImage: "checkmark")
+                                } else {
+                                    Text(model)
+                                }
+                            }
+                        }
+                    }
+                    .fixedSize()
 
-            case .anthropic:
-                cloudProviderFields(
-                    kind: .anthropic,
-                    modelBinding: $providerConfig.anthropicModel,
-                    consoleURL: AIProviderKind.anthropic.consoleURL
-                )
-
-            case .gemini:
-                cloudProviderFields(
-                    kind: .gemini,
-                    modelBinding: $providerConfig.geminiModel,
-                    consoleURL: AIProviderKind.gemini.consoleURL
-                )
+                    Button {
+                        fetchLocalModels()
+                    } label: {
+                        if isFetchingModels {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text("Fetch")
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(isFetchingModels)
+                }
             }
 
             HStack {
@@ -183,108 +239,23 @@ struct SettingsView: View {
         }
     }
 
-    @ViewBuilder
-    private func cloudProviderFields(
-        kind: AIProviderKind,
-        modelBinding: Binding<String>,
-        consoleURL: URL?
-    ) -> some View {
-        SecureField(
-            hasSavedKey ? "API Key saved in Keychain (enter to replace)" : "Paste API Key",
-            text: $apiKeyInput
-        )
-        #if os(iOS)
-        .textInputAutocapitalization(.never)
-        #endif
-        .autocorrectionDisabled()
-
-        HStack {
-            if let consoleURL {
-                Link("Get API Key", destination: consoleURL)
-                    .font(.caption)
-            }
-            Spacer()
-            if hasSavedKey {
-                Button("Clear Saved Key", role: .destructive) {
-                    controller.clearAPIKey(for: kind)
-                    hasSavedKey = false
-                    apiKeyInput = ""
-                    statusBanner = (false, "Cleared saved key from Keychain.")
-                }
-                .font(.caption)
-            }
-        }
-
-        modelEntryRow(kind: kind, modelBinding: modelBinding)
-    }
-
-    @ViewBuilder
-    private func modelEntryRow(kind: AIProviderKind, modelBinding: Binding<String>) -> some View {
-        let availableModels = availableModelList(for: kind, current: modelBinding.wrappedValue)
-
-        HStack(spacing: 8) {
-            TextField("Model ID", text: modelBinding)
-                #if os(iOS)
-                .textInputAutocapitalization(.never)
-                #endif
-                .autocorrectionDisabled()
-
-            Menu("Choose") {
-                ForEach(availableModels, id: \.self) { model in
-                    Button {
-                        modelBinding.wrappedValue = model
-                    } label: {
-                        if model == modelBinding.wrappedValue {
-                            Label(model, systemImage: "checkmark")
-                        } else {
-                            Text(model)
-                        }
-                    }
-                }
-            }
-            .fixedSize()
-
-            Button {
-                fetchModels(for: kind, modelBinding: modelBinding)
-            } label: {
-                if isFetchingModels {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Text("Fetch")
-                }
-            }
-            .buttonStyle(.bordered)
-            .disabled(isFetchingModels)
-            .help("Fetch all available models from this provider")
-        }
-    }
-
-    private func availableModelList(for kind: AIProviderKind, current: String) -> [String] {
-        let fetched = fetchedModelsByKind[kind] ?? []
-        let base = fetched.isEmpty ? kind.presetModels : fetched
-        if !current.isEmpty, !base.contains(current) {
-            return [current] + base
+    private var availableLocalModels: [String] {
+        let base = discoveredLocalModels.isEmpty ? AIProviderKind.localOpenAICompatible.presetModels : discoveredLocalModels
+        if !providerConfig.localModel.isEmpty, !base.contains(providerConfig.localModel) {
+            return [providerConfig.localModel] + base
         }
         return base
     }
 
-    // MARK: - Game & Difficulty Section
+    // MARK: - Engine Strength Section
 
     @ViewBuilder
-    private var gameAndDifficultySection: some View {
-        Section("Play As") {
-            Picker("Color", selection: $selectedColor) {
-                Text("White").tag(Piece.Color.white)
-                Text("Black").tag(Piece.Color.black)
-            }
-            .pickerStyle(.segmented)
-        }
-
-        Section("Engine Strength") {
+    private var engineDifficultySection: some View {
+        Section("Stockfish Strength") {
             Toggle("Custom UCI Settings", isOn: $useCustomSettings)
 
             if !useCustomSettings {
-                Picker("Preset", selection: $selectedPreset) {
+                Picker("Lichess Level", selection: $selectedPreset) {
                     ForEach(DifficultyPreset.allCases) { preset in
                         Text(preset.displayName).tag(preset)
                     }
@@ -347,32 +318,22 @@ struct SettingsView: View {
         return selectedPreset.config
     }
 
-    private func saveProviderOnly() {
-        do {
-            try controller.updateAIProvider(providerConfig, apiKey: apiKeyInput)
-            hasSavedKey = controller.hasSavedAPIKey(for: providerConfig.kind)
-        } catch {
-            statusBanner = (true, error.localizedDescription)
-        }
-    }
-
-    private func fetchModels(for kind: AIProviderKind, modelBinding: Binding<String>) {
+    private func fetchLocalModels() {
         isFetchingModels = true
         statusBanner = nil
-        let key = apiKeyInput
         let url = providerConfig.localBaseURL
         Task {
             do {
-                let models = try await controller.fetchAIProviderModels(for: kind, apiKey: key, baseURL: url)
+                let models = try await controller.fetchLocalModels(baseURL: url)
                 await MainActor.run {
                     isFetchingModels = false
-                    fetchedModelsByKind[kind] = models
-                    if let first = models.first, !models.contains(modelBinding.wrappedValue) {
-                        modelBinding.wrappedValue = first
+                    discoveredLocalModels = models
+                    if let first = models.first, !models.contains(providerConfig.localModel) {
+                        providerConfig.localModel = first
                     }
                     statusBanner = models.isEmpty
-                        ? (true, "No models returned by \(kind.displayName).")
-                        : (false, "Loaded \(models.count) model(s) from \(kind.displayName).")
+                        ? (true, "No models returned by \(url).")
+                        : (false, "Loaded \(models.count) local model(s).")
                 }
             } catch {
                 await MainActor.run {
@@ -387,12 +348,10 @@ struct SettingsView: View {
         isTestingConnection = true
         statusBanner = nil
         let cfg = providerConfig
-        let key = apiKeyInput
         Task {
-            let result = await controller.testAIProviderConnection(config: cfg, apiKey: key)
+            let result = await controller.testAIProviderConnection(config: cfg)
             await MainActor.run {
                 isTestingConnection = false
-                hasSavedKey = controller.hasSavedAPIKey(for: cfg.kind)
                 switch result {
                 case let .success(message):
                     statusBanner = (false, message)

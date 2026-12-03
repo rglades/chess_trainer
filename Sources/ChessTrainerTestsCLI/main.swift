@@ -285,6 +285,13 @@ struct TestRunner {
 
             let history = await MainActor.run { controller.sanHistory }
             try expectEqual(history, ["e4", "e5"])
+            let records = await MainActor.run { controller.moveRecords }
+            try expectEqual(records.count, 2)
+            try expect(records[0].evaluation != nil, "Expected evaluation on player move")
+            try expect(records[1].evaluation != nil, "Expected evaluation on opponent move")
+            try expectEqual(EngineEvaluation.centipawns(300).shortDisplayString, "+3.0")
+            try expectEqual(EngineEvaluation.centipawns(-300).shortDisplayString, "-3.0")
+            try expect(EngineEvaluation.centipawns(300).whiteAdvantageFraction > 0.7, "Expected >0.7 for +3.0")
 
             await controller.requestNextHint()
             let lvl1 = await MainActor.run { controller.currentHintLevel }
@@ -300,8 +307,9 @@ struct TestRunner {
             try expectEqual(lvl3, .reveal)
             try expectEqual(revealMove, "Nf3")
 
+            // 1 post-opponent-move eval + 1 depth-14 hint analysis (reused across L1 -> L2 -> L3).
             let calls = await engine.analyzeCallCount
-            try expectEqual(calls, 1)
+            try expectEqual(calls, 2)
 
             await MainActor.run {
                 controller.undoMove()
@@ -311,23 +319,22 @@ struct TestRunner {
         }
 
         // 7. AIProviderConfig & MultiProviderHintService
-        await run("AIProvider.configAndSecretStoreRouting") {
+        await run("AIProvider.localProviderPersistenceAndAvailability") {
             let suiteName = "ChessTrainer.CLITests.\(UUID().uuidString)"
             let defaults = UserDefaults(suiteName: suiteName)!
             defer { defaults.removePersistentDomain(forName: suiteName) }
 
-            let store = InMemorySecretStore()
+            let emptyLocal = AIProviderConfig(
+                kind: .localOpenAICompatible,
+                localBaseURL: "",
+                localModel: ""
+            )
             let service = MultiProviderHintService(
                 engine: StockfishService(),
-                config: AIProviderConfig(kind: .openAI),
-                secretStore: store,
+                config: emptyLocal,
                 defaults: defaults
             )
-
             try expectEqual(service.isModelAvailable, false)
-            try service.saveAPIKey("sk-test-123", for: .openAI)
-            try expectEqual(service.hasAPIKey(for: .openAI), true)
-            try expectEqual(service.isModelAvailable, true)
 
             let localConfig = AIProviderConfig(
                 kind: .localOpenAICompatible,
@@ -337,6 +344,20 @@ struct TestRunner {
             service.updateConfig(localConfig)
             try expectEqual(service.isModelAvailable, true)
             try expectEqual(AIProviderConfig.load(from: defaults), localConfig)
+
+            let appearance = AppearanceSettings(
+                boardTheme: .walnutWood,
+                pieceStyle: .modernBadge,
+                preferredColorChoice: .random
+            )
+            appearance.save(to: defaults)
+            try expectEqual(AppearanceSettings.load(from: defaults), appearance)
+
+            let level5 = DifficultyPreset.level5.config
+            level5.save(to: defaults)
+            try expectEqual(DifficultyConfig.load(from: defaults), level5)
+            try expectEqual(DifficultyPreset.allCases.count, 8)
+            try expect([Piece.Color.white, Piece.Color.black].contains(PlayerColorChoice.random.resolve()), "Expected valid random color")
         }
 
         logLine("\nSummary: \(passed) passed, \(failed) failed")

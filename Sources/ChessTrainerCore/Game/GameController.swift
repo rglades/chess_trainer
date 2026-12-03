@@ -2,6 +2,18 @@ import ChessKit
 import Foundation
 import Observation
 
+public struct MoveRecord: Identifiable, Sendable, Equatable {
+    public let id: Int
+    public let san: String
+    public var evaluation: EngineEvaluation?
+
+    public init(id: Int, san: String, evaluation: EngineEvaluation? = nil) {
+        self.id = id
+        self.san = san
+        self.evaluation = evaluation
+    }
+}
+
 @MainActor
 @Observable
 public final class GameController {
@@ -10,6 +22,7 @@ public final class GameController {
         let san: String
         let from: Square
         let to: Square
+        var evaluation: EngineEvaluation?
     }
 
     // MARK: - Dependencies
@@ -17,12 +30,14 @@ public final class GameController {
     private let engine: any ChessEngineProtocol
     private let hintService: any HintExplaining
     private let openingBook: OpeningBook
+    private let defaults: UserDefaults
 
     // MARK: - Board & Game State
 
     public private(set) var board: Board
     public private(set) var playerColor: Piece.Color = .white
     public var difficulty: DifficultyConfig
+    public private(set) var appearance: AppearanceSettings
     public var isFlipped: Bool = false
 
     public private(set) var selectedSquare: Square?
@@ -31,6 +46,8 @@ public final class GameController {
     public private(set) var lastMove: (from: Square, to: Square)?
 
     public private(set) var sanHistory: [String] = []
+    public private(set) var moveRecords: [MoveRecord] = []
+    public private(set) var currentEvaluation: EngineEvaluation = .centipawns(0)
     public private(set) var currentOpening: OpeningMatch?
     public private(set) var statusMessage: String = "White to move"
     public private(set) var isGameOver: Bool = false
@@ -56,14 +73,18 @@ public final class GameController {
         engine: any ChessEngineProtocol = StockfishService(),
         hintService: (any HintExplaining)? = nil,
         openingBook: OpeningBook = .shared,
-        difficulty: DifficultyConfig = DifficultyPreset.intermediate.config
+        difficulty: DifficultyConfig? = nil,
+        appearance: AppearanceSettings? = nil,
+        defaults: UserDefaults = .standard
     ) {
         self.engine = engine
-        let resolvedHintService = hintService ?? MultiProviderHintService(engine: engine)
+        self.defaults = defaults
+        let resolvedHintService = hintService ?? MultiProviderHintService(engine: engine, defaults: defaults)
         self.hintService = resolvedHintService
         self.multiProviderHintService = resolvedHintService as? MultiProviderHintService
         self.openingBook = openingBook
-        self.difficulty = difficulty
+        self.difficulty = difficulty ?? DifficultyConfig.load(from: defaults)
+        self.appearance = appearance ?? AppearanceSettings.load(from: defaults)
         self.board = Board(position: .standard)
         self.isHintAvailable = resolvedHintService.isModelAvailable
         updateDerivedState()
@@ -102,40 +123,18 @@ public final class GameController {
         multiProviderHintService?.config ?? AIProviderConfig()
     }
 
-    public func hasSavedAPIKey(for kind: AIProviderKind) -> Bool {
-        multiProviderHintService?.hasAPIKey(for: kind) ?? false
-    }
-
-    public func updateAIProvider(_ config: AIProviderConfig, apiKey: String? = nil) throws {
+    public func updateAIProvider(_ config: AIProviderConfig) {
         guard let service = multiProviderHintService else { return }
-        if let apiKey, !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            try service.saveAPIKey(apiKey, for: config.kind)
-        }
         service.updateConfig(config)
         isHintAvailable = service.isModelAvailable
         clearHintState()
     }
 
-    public func clearAPIKey(for kind: AIProviderKind) {
-        guard let service = multiProviderHintService else { return }
-        service.deleteAPIKey(for: kind)
-        isHintAvailable = service.isModelAvailable
-    }
-
-    public func testAIProviderConnection(config: AIProviderConfig, apiKey: String? = nil) async -> Result<String, Error> {
+    public func testAIProviderConnection(config: AIProviderConfig) async -> Result<String, Error> {
         guard let service = multiProviderHintService else {
             return .failure(RemoteLLMError.emptyResponse)
         }
-        do {
-            try updateAIProvider(config, apiKey: apiKey)
-        } catch {
-            return .failure(error)
-        }
-        if config.kind == .appleOnDevice {
-            return service.isModelAvailable
-                ? .success("Apple On-Device Foundation Models is available and ready.")
-                : .failure(RemoteLLMError.emptyResponse)
-        }
+        updateAIProvider(config)
         return await service.testConnection()
     }
 
@@ -144,12 +143,30 @@ public final class GameController {
         return try await service.fetchLocalModels(baseURL: baseURL)
     }
 
-    public func fetchAIProviderModels(for kind: AIProviderKind, apiKey: String? = nil, baseURL: String? = nil) async throws -> [String] {
-        guard let service = multiProviderHintService else { return kind.presetModels }
-        return try await service.fetchModels(for: kind, apiKey: apiKey, baseURL: baseURL)
+    // MARK: - Appearance & Difficulty Persistence
+
+    public func updateAppearance(_ newAppearance: AppearanceSettings) {
+        appearance = newAppearance
+        newAppearance.save(to: defaults)
+    }
+
+    public func updateDifficulty(_ newDifficulty: DifficultyConfig) {
+        difficulty = newDifficulty
+        newDifficulty.save(to: defaults)
     }
 
     // MARK: - Game Actions
+
+    public func startNewGame(colorChoice: PlayerColorChoice, difficulty: DifficultyConfig? = nil) {
+        var updatedAppearance = appearance
+        updatedAppearance.preferredColorChoice = colorChoice
+        updateAppearance(updatedAppearance)
+
+        if let difficulty {
+            updateDifficulty(difficulty)
+        }
+        startNewGame(as: colorChoice.resolve(), difficulty: difficulty)
+    }
 
     public func startNewGame(as color: Piece.Color? = nil, difficulty: DifficultyConfig? = nil) {
         engineTask?.cancel()
@@ -160,12 +177,14 @@ public final class GameController {
             isFlipped = (color == .black)
         }
         if let difficulty {
-            self.difficulty = difficulty
+            updateDifficulty(difficulty)
         }
 
         board = Board(position: .standard)
         snapshots = []
         sanHistory = []
+        moveRecords = []
+        currentEvaluation = .centipawns(0)
         selectedSquare = nil
         legalDestinations = []
         pendingPromotion = nil
@@ -218,6 +237,10 @@ public final class GameController {
         }
 
         sanHistory = snapshots.map(\.san)
+        moveRecords = snapshots.enumerated().map { idx, snap in
+            MoveRecord(id: idx, san: snap.san, evaluation: snap.evaluation)
+        }
+        currentEvaluation = snapshots.last?.evaluation ?? .centipawns(0)
         isResigned = false
         isGameOver = false
         updateDerivedState()
@@ -341,8 +364,8 @@ public final class GameController {
     }
 
     private func finalizePlayerMove(_ move: Move, from start: Square, to end: Square) {
-        snapshots.append(MoveSnapshot(board: board, san: move.san, from: start, to: end))
-        sanHistory = snapshots.map(\.san)
+        snapshots.append(MoveSnapshot(board: board, san: move.san, from: start, to: end, evaluation: nil))
+        syncMoveRecords()
         lastMove = (start, end)
         clearHintState()
         updateDerivedState()
@@ -355,6 +378,7 @@ public final class GameController {
     private func triggerEngineMove() {
         let fen = currentFEN
         let activeDifficulty = difficulty
+        let playerSnapshotIndex = snapshots.count - 1
         isEngineThinking = true
 
         engineTask = Task { [weak self] in
@@ -363,7 +387,29 @@ public final class GameController {
                 let analysis = try await engine.bestMove(fen: fen, difficulty: activeDifficulty)
                 if Task.isCancelled { return }
                 await MainActor.run {
+                    // Record evaluation of the player's move (from the position right after it).
+                    if playerSnapshotIndex >= 0, playerSnapshotIndex < self.snapshots.count {
+                        self.snapshots[playerSnapshotIndex].evaluation = analysis.evaluation
+                        self.currentEvaluation = analysis.evaluation
+                        self.syncMoveRecords()
+                    }
                     self.applyEngineMove(analysis)
+                }
+
+                // Evaluate the resulting position after the opponent's move so every move has an eval.
+                let afterOpponentFEN = await MainActor.run { self.currentFEN }
+                let gameOver = await MainActor.run { self.isGameOver }
+                let opponentSnapshotIndex = await MainActor.run { self.snapshots.count - 1 }
+                if !gameOver {
+                    let postEvalAnalysis = try await engine.analyze(fen: afterOpponentFEN, depth: 10, moveTimeMs: 200)
+                    if Task.isCancelled { return }
+                    await MainActor.run {
+                        if opponentSnapshotIndex >= 0, opponentSnapshotIndex < self.snapshots.count {
+                            self.snapshots[opponentSnapshotIndex].evaluation = postEvalAnalysis.evaluation
+                            self.currentEvaluation = postEvalAnalysis.evaluation
+                            self.syncMoveRecords()
+                        }
+                    }
                 }
             } catch {
                 if Task.isCancelled { return }
@@ -394,11 +440,18 @@ public final class GameController {
             executed = board.completePromotion(of: executed, to: promoted.kind)
         }
 
-        snapshots.append(MoveSnapshot(board: board, san: executed.san, from: parsed.start, to: parsed.end))
-        sanHistory = snapshots.map(\.san)
+        snapshots.append(MoveSnapshot(board: board, san: executed.san, from: parsed.start, to: parsed.end, evaluation: nil))
+        syncMoveRecords()
         lastMove = (parsed.start, parsed.end)
         clearHintState()
         updateDerivedState()
+    }
+
+    private func syncMoveRecords() {
+        sanHistory = snapshots.map(\.san)
+        moveRecords = snapshots.enumerated().map { idx, snap in
+            MoveRecord(id: idx, san: snap.san, evaluation: snap.evaluation)
+        }
     }
 
     private func clearHintState() {

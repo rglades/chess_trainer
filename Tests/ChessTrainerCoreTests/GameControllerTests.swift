@@ -103,8 +103,9 @@ final class GameControllerTests: XCTestCase {
         XCTAssertEqual(controller.currentHintLevel, .reveal)
         XCTAssertEqual(controller.currentHint?.bestMoveSAN, "Nf3")
 
+        // 1 post-opponent-move eval + 1 depth-14 hint analysis (reused across L1 -> L2 -> L3).
         let calls = await engine.analyzeCallCount
-        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(calls, 2)
     }
 
     func testUnavailableModelHidesHintButton() {

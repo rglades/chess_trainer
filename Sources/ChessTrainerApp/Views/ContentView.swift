@@ -4,6 +4,7 @@ import SwiftUI
 struct ContentView: View {
     let controller: GameController
     @State private var showSettings = false
+    @State private var showNewGame = false
 
     var body: some View {
         GeometryReader { geometry in
@@ -15,7 +16,7 @@ struct ContentView: View {
                         BoardView(controller: controller)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                        MoveHistoryView(controller: controller, showSettings: $showSettings)
+                        MoveHistoryView(controller: controller, showSettings: $showSettings, showNewGame: $showNewGame)
                             .frame(width: 310)
                     }
                 } else {
@@ -23,7 +24,7 @@ struct ContentView: View {
                         BoardView(controller: controller)
                             .frame(maxWidth: .infinity)
 
-                        MoveHistoryView(controller: controller, showSettings: $showSettings)
+                        MoveHistoryView(controller: controller, showSettings: $showSettings, showNewGame: $showNewGame)
                             .frame(maxHeight: .infinity)
                     }
                 }
@@ -32,6 +33,9 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showSettings) {
             SettingsView(controller: controller)
+        }
+        .sheet(isPresented: $showNewGame) {
+            NewGameView(controller: controller)
         }
     }
 }

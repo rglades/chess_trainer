@@ -62,6 +62,32 @@ public enum EngineEvaluation: Sendable, Equatable {
         }
     }
 
+    /// Compact display string from White's perspective for move lists and eval bar, e.g. "+1.5", "-0.8", "0.0", "M3".
+    public var shortDisplayString: String {
+        switch self {
+        case let .centipawns(cp):
+            let pawns = Double(cp) / 100.0
+            if abs(pawns) < 0.05 {
+                return "0.0"
+            }
+            return String(format: "%+.1f", pawns)
+        case let .mate(moves):
+            return moves >= 0 ? "M\(moves)" : "-M\(abs(moves))"
+        }
+    }
+
+    /// Smooth 0.0...1.0 fraction representing White's advantage for the vertical eval balance meter.
+    public var whiteAdvantageFraction: Double {
+        switch self {
+        case let .centipawns(cp):
+            let raw = 1.0 / (1.0 + exp(-0.004 * Double(cp)))
+            return min(max(raw, 0.04), 0.96)
+        case let .mate(moves):
+            if moves == 0 { return 0.5 }
+            return moves > 0 ? 1.0 : 0.0
+        }
+    }
+
     /// Display string from the side-to-move's perspective, e.g. "+1.45" or "-1.50".
     public func displayString(for sideToMove: Piece.Color) -> String {
         let sign = (sideToMove == .white) ? 1 : -1

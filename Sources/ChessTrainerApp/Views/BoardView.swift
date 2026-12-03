@@ -6,10 +6,18 @@ struct BoardView: View {
     let controller: GameController
 
     private let files = Square.File.allCases
-    private let lightSquareColor = Color(red: 0.93, green: 0.93, blue: 0.84)
-    private let darkSquareColor = Color(red: 0.46, green: 0.59, blue: 0.34)
     private let selectedHighlight = Color.yellow.opacity(0.55)
     private let lastMoveHighlight = Color.yellow.opacity(0.32)
+
+    private var lightSquareColor: Color {
+        let rgb = controller.appearance.boardTheme.lightColorRGB
+        return Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
+    }
+
+    private var darkSquareColor: Color {
+        let rgb = controller.appearance.boardTheme.darkColorRGB
+        return Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
+    }
 
     var body: some View {
         GeometryReader { geometry in
@@ -80,10 +88,7 @@ struct BoardView: View {
             }
 
             if let piece {
-                Text(pieceSymbol(for: piece))
-                    .font(.system(size: size * 0.72))
-                    .foregroundStyle(piece.color == .white ? Color.white : Color(white: 0.08))
-                    .shadow(color: piece.color == .white ? .black.opacity(0.65) : .white.opacity(0.2), radius: 1, x: 0, y: 1)
+                PieceGlyphView(piece: piece, style: controller.appearance.pieceStyle, size: size)
             }
 
             if isLegalDest {
@@ -98,8 +103,7 @@ struct BoardView: View {
                 }
             }
 
-            // Coordinate labels on bottom rank and left file
-            coordinateOverlay(square: square, rankNumber: rankNumber, file: file, isLight: isLight, size: size)
+            coordinateOverlay(rankNumber: rankNumber, file: file, isLight: isLight, size: size)
         }
         .frame(width: size, height: size)
         .contentShape(Rectangle())
@@ -109,7 +113,7 @@ struct BoardView: View {
     }
 
     @ViewBuilder
-    private func coordinateOverlay(square: Square, rankNumber: Int, file: Square.File, isLight: Bool, size: CGFloat) -> some View {
+    private func coordinateOverlay(rankNumber: Int, file: Square.File, isLight: Bool, size: CGFloat) -> some View {
         let labelColor = isLight ? darkSquareColor : lightSquareColor
         let bottomRank = controller.isFlipped ? 8 : 1
         let leftFile: Square.File = controller.isFlipped ? .h : .a
@@ -152,18 +156,6 @@ struct BoardView: View {
         }
     }
 
-    private func pieceSymbol(for piece: Piece) -> String {
-        // Use filled glyph set for consistent crisp rendering across macOS & iOS.
-        switch piece.kind {
-        case .king: "♚"
-        case .queen: "♛"
-        case .rook: "♜"
-        case .bishop: "♝"
-        case .knight: "♞"
-        case .pawn: "♟\u{FE0E}"
-        }
-    }
-
     @ViewBuilder
     private func promotionOverlay(boardSize: CGFloat) -> some View {
         let choices: [Piece.Kind] = [.queen, .rook, .bishop, .knight]
@@ -179,10 +171,13 @@ struct BoardView: View {
                         Button {
                             controller.completePromotion(with: kind)
                         } label: {
-                            Text(pieceSymbol(for: Piece(kind, color: controller.playerColor, square: .a1)))
-                                .font(.system(size: 36))
-                                .frame(width: 52, height: 52)
-                                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                            PieceGlyphView(
+                                piece: Piece(kind, color: controller.playerColor, square: .a1),
+                                style: controller.appearance.pieceStyle,
+                                size: 46
+                            )
+                            .frame(width: 52, height: 52)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
                         }
                         .buttonStyle(.plain)
                     }
@@ -196,6 +191,88 @@ struct BoardView: View {
             .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 12))
         }
         .frame(width: boardSize, height: boardSize)
+    }
+}
+
+struct PieceGlyphView: View {
+    let piece: Piece
+    let style: PieceStyle
+    let size: CGFloat
+
+    var body: some View {
+        switch style {
+        case .classic:
+            Text(filledSymbol)
+                .font(.system(size: size * 0.72))
+                .foregroundStyle(piece.color == .white ? Color.white : Color(white: 0.08))
+                .shadow(color: piece.color == .white ? .black.opacity(0.65) : .white.opacity(0.2), radius: 1, x: 0, y: 1)
+
+        case .outlined:
+            Text(outlinedSymbol)
+                .font(.system(size: size * 0.72))
+                .foregroundStyle(Color(white: 0.10))
+                .shadow(color: .white.opacity(0.4), radius: 0.5, x: 0, y: 0.5)
+
+        case .modernBadge:
+            ZStack {
+                Circle()
+                    .fill(piece.color == .white ? Color.white : Color(white: 0.14))
+                    .overlay(
+                        Circle().stroke(piece.color == .white ? Color.black.opacity(0.35) : Color.white.opacity(0.35), lineWidth: max(1.2, size * 0.03))
+                    )
+                    .padding(size * 0.12)
+                Text(filledSymbol)
+                    .font(.system(size: size * 0.50))
+                    .foregroundStyle(piece.color == .white ? Color(white: 0.12) : Color.white)
+            }
+
+        case .minimalist:
+            ZStack {
+                Circle()
+                    .fill(piece.color == .white ? Color.white.opacity(0.92) : Color(white: 0.12).opacity(0.92))
+                    .overlay(
+                        Circle().stroke(piece.color == .white ? Color.black.opacity(0.45) : Color.white.opacity(0.35), lineWidth: max(1.5, size * 0.035))
+                    )
+                    .padding(size * 0.14)
+                Text(letterSymbol)
+                    .font(.system(size: size * 0.36, weight: .bold, design: .rounded))
+                    .foregroundStyle(piece.color == .white ? Color(white: 0.12) : Color.white)
+            }
+        }
+    }
+
+    private var filledSymbol: String {
+        switch piece.kind {
+        case .king: "♚"
+        case .queen: "♛"
+        case .rook: "♜"
+        case .bishop: "♝"
+        case .knight: "♞"
+        case .pawn: "♟\u{FE0E}"
+        }
+    }
+
+    private var outlinedSymbol: String {
+        switch (piece.color, piece.kind) {
+        case (.white, .king): "♔"
+        case (.white, .queen): "♕"
+        case (.white, .rook): "♖"
+        case (.white, .bishop): "♗"
+        case (.white, .knight): "♘"
+        case (.white, .pawn): "♙"
+        case (.black, _): filledSymbol
+        }
+    }
+
+    private var letterSymbol: String {
+        switch piece.kind {
+        case .king: "K"
+        case .queen: "Q"
+        case .rook: "R"
+        case .bishop: "B"
+        case .knight: "N"
+        case .pawn: "P"
+        }
     }
 }
 
