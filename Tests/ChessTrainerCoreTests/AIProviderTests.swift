@@ -47,5 +47,18 @@ final class AIProviderTests: XCTestCase {
         level5.save(to: defaults)
         XCTAssertEqual(DifficultyConfig.load(from: defaults), level5)
         XCTAssertEqual(DifficultyPreset.allCases.count, 8)
+        XCTAssertEqual(BoardTheme.allCases.count, 10)
+        XCTAssertEqual(PieceStyle.allCases.count, 9)
+    }
+
+    func testLegacyAppearanceSettingsDecodingDefaultsToDark() throws {
+        // Simulates persisted JSON from an older build that did not store `colorScheme`.
+        let legacyJSON = #"{"boardTheme":"midnight","pieceStyle":"outlined","preferredColorChoice":"black"}"#
+        let decoded = try JSONDecoder().decode(AppearanceSettings.self, from: Data(legacyJSON.utf8))
+
+        XCTAssertEqual(decoded.boardTheme, .midnight)
+        XCTAssertEqual(decoded.pieceStyle, .outlined)
+        XCTAssertEqual(decoded.preferredColorChoice, .black)
+        XCTAssertEqual(decoded.colorScheme, .dark)
     }
 }

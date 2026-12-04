@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Build & Test (macOS)
+    runs-on: macos-26
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache Stockfish NNUE weights
+        uses: actions/cache@v4
+        with:
+          path: Sources/ChessTrainerCore/Resources/NNUE/*.nnue
+          key: nnue-${{ hashFiles('scripts/download_nnue.sh') }}
+
+      - name: Download Stockfish 17 NNUE weights
+        run: bash scripts/download_nnue.sh
+
+      - name: Run unit tests (swift test)
+        run: swift test
+
+      - name: Run CLI integration suite
+        run: swift run ChessTrainerTestsCLI

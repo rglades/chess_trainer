@@ -103,13 +103,32 @@ final class GameControllerTests: XCTestCase {
         XCTAssertEqual(controller.currentHintLevel, .reveal)
         XCTAssertEqual(controller.currentHint?.bestMoveSAN, "Nf3")
 
-        // 1 post-opponent-move eval + 1 depth-14 hint analysis (reused across L1 -> L2 -> L3).
+        // 1 depth-14 hint analysis reused across L1 -> L2 -> L3.
         let calls = await engine.analyzeCallCount
-        XCTAssertEqual(calls, 2)
+        XCTAssertEqual(calls, 1)
     }
 
     func testUnavailableModelHidesHintButton() {
         let controller = GameController(engine: MockEngine(), hintService: MockHintService(isModelAvailable: false))
         XCTAssertFalse(controller.isHintAvailable)
+    }
+
+    func testLegalMovesUCIAndResignClearsSelectionState() {
+        let controller = GameController(engine: MockEngine(), hintService: MockHintService())
+        let moves = controller.legalMovesUCI
+        XCTAssertEqual(moves.count, 20)
+        XCTAssertTrue(moves.contains("e2e4"))
+
+        controller.tapSquare(.e2)
+        XCTAssertEqual(controller.selectedSquare, .e2)
+        XCTAssertFalse(controller.legalDestinations.isEmpty)
+
+        controller.resign()
+        XCTAssertTrue(controller.isGameOver)
+        XCTAssertTrue(controller.isResigned)
+        XCTAssertNil(controller.selectedSquare)
+        XCTAssertTrue(controller.legalDestinations.isEmpty)
+        XCTAssertNil(controller.pendingPromotion)
+        XCTAssertTrue(controller.legalMovesUCI.isEmpty)
     }
 }

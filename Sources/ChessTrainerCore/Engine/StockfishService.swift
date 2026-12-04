@@ -44,6 +44,7 @@ public actor StockfishService: ChessEngineProtocol {
     private var isStarted = false
     private var lastAppliedDifficulty: DifficultyConfig?
     private var readerTask: Task<Void, Never>?
+    private var streamGeneration: UInt64 = 0
 
     // Race-free `isready` tracking
     private var unconsumedReadyCount = 0
@@ -106,9 +107,11 @@ public actor StockfishService: ChessEngineProtocol {
                 isBusy = false
             }
         }
+        streamGeneration &+= 1
+        let stopGen = streamGeneration
         readerTask?.cancel()
         readerTask = nil
-        handleStreamEnded()
+        handleStreamEnded(generation: stopGen)
         await engine.stop()
         isStarted = false
         lastAppliedDifficulty = nil
@@ -164,7 +167,8 @@ public actor StockfishService: ChessEngineProtocol {
 
     // MARK: - Single Uncancellable Stream Reader
 
-    private func handleResponse(_ response: EngineResponse) {
+    private func handleResponse(_ response: EngineResponse, generation: UInt64) {
+        guard generation == streamGeneration else { return }
         switch response {
         case .readyok:
             if let waiter = readyWaiter {
@@ -235,7 +239,8 @@ public actor StockfishService: ChessEngineProtocol {
         }
     }
 
-    private func handleStreamEnded() {
+    private func handleStreamEnded(generation: UInt64) {
+        guard generation == streamGeneration else { return }
         isSearching = false
         searchWatchdogFired = false
         operationGeneration &+= 1
@@ -306,6 +311,8 @@ public actor StockfishService: ChessEngineProtocol {
             return
         }
 
+        streamGeneration &+= 1
+        let currentStreamGen = streamGeneration
         readerTask?.cancel()
         readerTask = nil
         unconsumedReadyCount = 0
@@ -318,9 +325,9 @@ public actor StockfishService: ChessEngineProtocol {
         // Launch a single background reader task that outlives individual cancelled searches.
         let task = Task { [weak self] in
             for await response in stream {
-                await self?.handleResponse(response)
+                await self?.handleResponse(response, generation: currentStreamGen)
             }
-            await self?.handleStreamEnded()
+            await self?.handleStreamEnded(generation: currentStreamGen)
         }
         readerTask = task
 
