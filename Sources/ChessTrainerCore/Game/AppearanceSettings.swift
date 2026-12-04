@@ -61,6 +61,23 @@ public enum PieceStyle: String, Codable, Sendable, CaseIterable, Identifiable {
     }
 }
 
+/// App-wide light/dark appearance preference.
+public enum ColorSchemePreference: String, Codable, Sendable, CaseIterable, Identifiable {
+    case system
+    case light
+    case dark
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .system: "System"
+        case .light: "Light"
+        case .dark: "Dark"
+        }
+    }
+}
+
 /// Player side selection for New Game (supports Random).
 public enum PlayerColorChoice: String, Codable, Sendable, CaseIterable, Identifiable {
     case white
@@ -93,15 +110,31 @@ public struct AppearanceSettings: Codable, Sendable, Equatable {
     public var boardTheme: BoardTheme
     public var pieceStyle: PieceStyle
     public var preferredColorChoice: PlayerColorChoice
+    public var colorScheme: ColorSchemePreference
 
     public init(
         boardTheme: BoardTheme = .classicGreen,
         pieceStyle: PieceStyle = .classic,
-        preferredColorChoice: PlayerColorChoice = .white
+        preferredColorChoice: PlayerColorChoice = .white,
+        colorScheme: ColorSchemePreference = .dark
     ) {
         self.boardTheme = boardTheme
         self.pieceStyle = pieceStyle
         self.preferredColorChoice = preferredColorChoice
+        self.colorScheme = colorScheme
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case boardTheme, pieceStyle, preferredColorChoice, colorScheme
+    }
+
+    // Tolerant decoding so settings saved by older builds (without `colorScheme`) still load.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        boardTheme = try container.decodeIfPresent(BoardTheme.self, forKey: .boardTheme) ?? .classicGreen
+        pieceStyle = try container.decodeIfPresent(PieceStyle.self, forKey: .pieceStyle) ?? .classic
+        preferredColorChoice = try container.decodeIfPresent(PlayerColorChoice.self, forKey: .preferredColorChoice) ?? .white
+        colorScheme = try container.decodeIfPresent(ColorSchemePreference.self, forKey: .colorScheme) ?? .dark
     }
 
     public static func load(from defaults: UserDefaults = .standard) -> AppearanceSettings {

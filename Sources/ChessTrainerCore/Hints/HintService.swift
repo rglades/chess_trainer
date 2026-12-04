@@ -25,7 +25,8 @@ public final class FoundationModelsHintService: HintExplaining, @unchecked Senda
         guard isModelAvailable else {
             return EvaluationConflictGuard.validate(
                 explanation: deterministicFallback(for: context),
-                context: context
+                context: context,
+                fallbackNotice: "AI model disconnected — showing basic board hint."
             )
         }
 
@@ -64,13 +65,58 @@ public final class FoundationModelsHintService: HintExplaining, @unchecked Senda
                 let fallbackText = deterministicFallback(for: context)
                 return EvaluationConflictGuard.validate(
                     explanation: fallbackText,
-                    context: context
+                    context: context,
+                    fallbackNotice: "AI model unavailable for this position — showing basic board hint."
                 )
             }
+        } catch {
+            // On iOS Simulator or devices whose on-device model assets aren't downloaded yet
+            // (e.g., com.apple.UnifiedAssetFramework Code=5000), fall back to a grounded hint
+            // and notify the user that the AI model is disconnected.
+            let nsError = error as NSError
+            let description = error.localizedDescription
+            let isAssetError = nsError.domain.contains("UnifiedAssetFramework")
+                || description.contains("UnifiedAssetFramework")
+                || description.contains("Model Catalog")
+                || description.contains("underlying assets")
+            if isAssetError {
+                return EvaluationConflictGuard.validate(
+                    explanation: deterministicFallback(for: context),
+                    context: context,
+                    fallbackNotice: "Apple Intelligence model disconnected — showing basic board hint."
+                )
+            }
+            throw error
         }
     }
 
-    private func deterministicFallback(for context: GroundedHintContext) -> String {
+    public func testConnection() async -> Result<String, Error> {
+        guard isModelAvailable else {
+            return .failure(NSError(
+                domain: "ChessTrainer.FoundationModels",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "Apple On-Device Foundation Models is unavailable on this device."]
+            ))
+        }
+        do {
+            let model = SystemLanguageModel(
+                useCase: .general,
+                guardrails: .permissiveContentTransformations
+            )
+            let session = LanguageModelSession(model: model)
+            let response = try await session.respond(to: "Reply with exactly: Connected!")
+            let text = response.content.trimmingCharacters(in: .whitespacesAndNewlines)
+            return .success("Apple On-Device Foundation Models: \(text)")
+        } catch {
+            return .failure(NSError(
+                domain: "ChessTrainer.FoundationModels",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "Apple Intelligence model is disconnected (\(error.localizedDescription))."]
+            ))
+        }
+    }
+
+    public func deterministicFallback(for context: GroundedHintContext) -> String {
         let evalDisplay = context.analysis.evaluation.displayString(for: context.sideToMove)
         let motifs = context.features.tacticalMotifs.isEmpty
             ? "piece activity and central control"

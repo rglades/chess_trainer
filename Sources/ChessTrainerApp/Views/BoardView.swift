@@ -107,6 +107,9 @@ struct BoardView: View {
         }
         .frame(width: size, height: size)
         .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityIdentifier("square_\(square.notation)")
+        .accessibilityLabel(square.notation)
         .onTapGesture {
             controller.tapSquare(square)
         }

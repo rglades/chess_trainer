@@ -1,6 +1,6 @@
 import Foundation
 
-/// A matched chess opening from the Lichess ECO openings dataset.
+/// A matched chess opening from the bundled ECO openings dataset.
 public struct OpeningMatch: Sendable, Equatable, Codable {
     public let eco: String
     public let name: String
@@ -19,7 +19,7 @@ public struct OpeningMatch: Sendable, Equatable, Codable {
     }
 }
 
-/// Fast prefix-indexed ECO opening book backed by bundled Lichess TSV files.
+/// Fast prefix-indexed ECO opening book backed by bundled TSV files.
 public final class OpeningBook: Sendable {
     /// Keyed by space-joined normalized SAN moves (e.g. "e4 e5 Nf3 Nc6 Bc4").
     private let openingsByMoves: [String: OpeningMatch]

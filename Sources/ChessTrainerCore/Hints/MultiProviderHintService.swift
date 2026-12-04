@@ -49,9 +49,7 @@ public final class MultiProviderHintService: HintExplaining, @unchecked Sendable
         let cfg = config
         switch cfg.kind {
         case .appleOnDevice:
-            return appleService.isModelAvailable
-                ? .success("Apple On-Device Foundation Models is available and ready.")
-                : .failure(RemoteLLMError.emptyResponse)
+            return await appleService.testConnection()
         case .localOpenAICompatible:
             do {
                 let reply = try await RemoteHintClients.openAICompatibleComplete(
@@ -74,13 +72,21 @@ public final class MultiProviderHintService: HintExplaining, @unchecked Sendable
             return try await appleService.generateHint(context: context)
         case .localOpenAICompatible:
             let prompt = HintPromptBuilder.buildPrompt(for: context)
-            let rawText = try await RemoteHintClients.openAICompatibleComplete(
-                baseURL: cfg.localBaseURL,
-                model: cfg.localModel,
-                system: HintPromptBuilder.systemInstructions,
-                prompt: prompt
-            )
-            return EvaluationConflictGuard.validate(explanation: rawText, context: context)
+            do {
+                let rawText = try await RemoteHintClients.openAICompatibleComplete(
+                    baseURL: cfg.localBaseURL,
+                    model: cfg.localModel,
+                    system: HintPromptBuilder.systemInstructions,
+                    prompt: prompt
+                )
+                return EvaluationConflictGuard.validate(explanation: rawText, context: context)
+            } catch {
+                return EvaluationConflictGuard.validate(
+                    explanation: appleService.deterministicFallback(for: context),
+                    context: context,
+                    fallbackNotice: "Local LLM disconnected — showing basic board hint."
+                )
+            }
         }
     }
 }

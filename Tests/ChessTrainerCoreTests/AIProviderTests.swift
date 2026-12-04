@@ -29,7 +29,7 @@ final class AIProviderTests: XCTestCase {
         XCTAssertEqual(AIProviderConfig.load(from: defaults), localConfig)
     }
 
-    func testAppearanceAndLichessLevelPersistence() {
+    func testAppearanceAndDifficultyLevelPersistence() {
         let suiteName = "ChessTrainer.AppearanceTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -37,7 +37,8 @@ final class AIProviderTests: XCTestCase {
         let appearance = AppearanceSettings(
             boardTheme: .walnutWood,
             pieceStyle: .modernBadge,
-            preferredColorChoice: .random
+            preferredColorChoice: .random,
+            colorScheme: .dark
         )
         appearance.save(to: defaults)
         XCTAssertEqual(AppearanceSettings.load(from: defaults), appearance)

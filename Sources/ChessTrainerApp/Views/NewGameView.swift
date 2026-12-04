@@ -26,7 +26,7 @@ struct NewGameView: View {
                     .pickerStyle(.segmented)
                 }
 
-                Section("Stockfish Strength (Lichess Levels)") {
+                Section("Stockfish Strength") {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
                         ForEach(DifficultyPreset.allCases) { preset in
                             let isSelected = preset == selectedLevel
@@ -49,6 +49,7 @@ struct NewGameView: View {
                                 .foregroundStyle(isSelected ? Color.white : Color.primary)
                             }
                             .buttonStyle(.plain)
+                            .accessibilityIdentifier("levelButton_\(preset.levelNumber)")
                         }
                     }
                     .padding(.vertical, 4)

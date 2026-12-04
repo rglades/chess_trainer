@@ -16,7 +16,12 @@ struct ContentView: View {
                         BoardView(controller: controller)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                        MoveHistoryView(controller: controller, showSettings: $showSettings, showNewGame: $showNewGame)
+                        MoveHistoryView(
+                            controller: controller,
+                            showSettings: $showSettings,
+                            showNewGame: $showNewGame,
+                            isWideLayout: true
+                        )
                             .frame(width: 310)
                     }
                 } else {
@@ -24,7 +29,12 @@ struct ContentView: View {
                         BoardView(controller: controller)
                             .frame(maxWidth: .infinity)
 
-                        MoveHistoryView(controller: controller, showSettings: $showSettings, showNewGame: $showNewGame)
+                        MoveHistoryView(
+                            controller: controller,
+                            showSettings: $showSettings,
+                            showNewGame: $showNewGame,
+                            isWideLayout: false
+                        )
                             .frame(maxHeight: .infinity)
                     }
                 }

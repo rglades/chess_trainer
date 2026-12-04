@@ -26,3 +26,21 @@ targets:
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         CODE_SIGN_STYLE: Automatic
         GCC_OPTIMIZATION_LEVEL: "3"
+    scheme:
+      testTargets:
+        - ChessTrainerUITests
+  ChessTrainerUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: UITests/ChessTrainerUITests
+    dependencies:
+      - target: ChessTrainer
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.rgladey.chesstrainer.uitests
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: ChessTrainer
+        CODE_SIGN_STYLE: Automatic

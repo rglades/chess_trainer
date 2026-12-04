@@ -8,7 +8,7 @@ public enum DifficultyMode: String, Codable, Sendable, CaseIterable {
     case skillLevel
 }
 
-/// Stockfish difficulty presets mirroring Lichess Levels 1–8.
+/// Stockfish difficulty presets for Levels 1–8.
 public enum DifficultyPreset: String, Codable, Sendable, CaseIterable, Identifiable {
     case level1
     case level2

@@ -25,7 +25,7 @@ public enum HintPromptBuilder {
         parts.append("Expected continuation (SAN): \(continuationSAN)")
         parts.append("")
         parts.append("Position Notes:")
-        parts.append(context.features.formattedFactSheet())
+        parts.append(context.features.formattedFactSheet(includeMoveDetails: context.level == .reveal))
         parts.append("")
         parts.append("Coaching Task (Level \(context.level.rawValue): \(context.level.title)):")
 
@@ -33,16 +33,20 @@ public enum HintPromptBuilder {
         case .nudge:
             parts.append("""
             Give a gentle Level 1 Hint: write exactly ONE clear sentence pointing the player toward the relevant area of the board or clue.
-            Avoid revealing the move \(context.analysis.bestMoveSAN) and avoid naming its exact destination square.
+            Avoid revealing the move \(context.analysis.bestMoveSAN), avoid naming its destination square, and do not explicitly say which piece to move or capture.
+            Write plain text without markdown formatting.
             """)
         case .idea:
             parts.append("""
             Write 2 to 3 clear sentences describing the current position and what the player should focus on improving (such as piece activity, king safety, pawn structure, pins, or undefended pieces).
             Avoid revealing the exact move \(context.analysis.bestMoveSAN).
+            Write plain text without markdown formatting.
             """)
         case .reveal:
             parts.append("""
             Clearly reveal \(context.analysis.bestMoveSAN) as the best move, and explain in 2 to 4 clear sentences why it is the best move from a positional perspective and overall strategy (piece placement, key squares or lines, king safety, pawn structure, and the broader plan).
+            Describe strictly what \(context.analysis.bestMoveSAN) itself actually accomplishes—never confuse \(context.features.sideToMove)'s own pieces with the opponent's pieces, and only mention a pin or capture if \(context.analysis.bestMoveSAN) directly creates, exploits, or responds to it.
+            Write plain text without markdown headings or bold formatting.
             """)
         }
 

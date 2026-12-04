@@ -26,7 +26,7 @@ Always format the commit subject line as:
 | :--- | :--- | :--- |
 | `feat` | New feature, engine capability, hint prompt, or SwiftUI view | `feat(hints): add graduated 3-level Foundation Models hint panel` |
 | `fix` | Bug fix in chess rules, Stockfish UCI parsing, feature extraction, or UI | `fix(engine): normalize UCI score sign for black to move` |
-| `perf` | Optimization in board evaluation, opening lookup, or SwiftUI rendering | `perf(openings): index Lichess ECO lines by normalized SAN prefix` |
+| `perf` | Optimization in board evaluation, opening lookup, or SwiftUI rendering | `perf(openings): index ECO opening lines by normalized SAN prefix` |
 | `ci` | GitHub Actions workflows or build/test automation | `ci(workflows): add Swift package test workflow` |
 | `chore` | Repo scaffolding, dependencies, `.gitignore`, scripts, or agent skills | `chore(agents): add commit, code-review, and pr skills` |
 | `refactor` | Code restructuring without changing external behavior | `refactor(analysis): extract ray-scanning helper in FeatureExtractor` |

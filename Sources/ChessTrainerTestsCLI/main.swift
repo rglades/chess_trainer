@@ -238,6 +238,31 @@ struct TestRunner {
             )
             try expect(!reveal.text.isEmpty, "Expected non-empty Level 3 hint")
             logLine("  [LLM L3]: \(reveal.text)")
+
+            // Audit 3 more diverse positions (Pin, Hanging Piece, Losing Position)
+            let scenarios: [(name: String, fen: String, side: Piece.Color)] = [
+                ("Diagonal Pin", "8/3k4/2n5/1B6/8/8/4P3/4K3 w - - 0 1", .white),
+                ("Hanging Knight", "4k3/8/8/4n3/8/8/8/4R1K1 w - - 0 1", .white),
+                ("Losing Defensive Position", "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR w KQkq - 0 1", .white)
+            ]
+            for scenario in scenarios {
+                let pos = Position(fen: scenario.fen)!
+                let scAnalysis = try await service.analyze(fen: scenario.fen, depth: 8, moveTimeMs: 300)
+                let scFeatures = FeatureExtractor.extract(position: pos, recommendedMoveSAN: scAnalysis.bestMoveSAN)
+                let l1 = try await hintService.generateHint(
+                    context: GroundedHintContext(analysis: scAnalysis, features: scFeatures, sideToMove: scenario.side, level: .nudge)
+                )
+                let l3 = try await hintService.generateHint(
+                    context: GroundedHintContext(analysis: scAnalysis, features: scFeatures, sideToMove: scenario.side, level: .reveal)
+                )
+                logLine("  [\(scenario.name) | best=\(scAnalysis.bestMoveSAN) eval=\(scAnalysis.evaluation.displayString)]")
+                logLine("    L1: \(l1.text)")
+                logLine("    L3: \(l3.text)")
+                try expect(!l1.text.lowercased().contains("the engine"), "L1 should not mention 'the engine'")
+                try expect(!l3.text.lowercased().contains("the engine"), "L3 should not mention 'the engine'")
+                try expect(!l3.text.lowercased().contains("great choice"), "L3 should not praise unplayed move")
+                try expect(!l3.text.lowercased().contains("student"), "L3 should not call player 'student'")
+            }
         }
 
         // 5. StockfishService (Live Engine)
@@ -389,7 +414,8 @@ struct TestRunner {
             let appearance = AppearanceSettings(
                 boardTheme: .walnutWood,
                 pieceStyle: .modernBadge,
-                preferredColorChoice: .random
+                preferredColorChoice: .random,
+                colorScheme: .dark
             )
             appearance.save(to: defaults)
             try expectEqual(AppearanceSettings.load(from: defaults), appearance)

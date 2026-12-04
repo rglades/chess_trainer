@@ -37,18 +37,23 @@ public enum FeatureExtractor {
         var recIsCheckmate = false
         var recCaptures: String?
         var recIsCastling = false
+        var recSummary: String?
         var motifs: [String] = []
 
         if let san = recommendedMoveSAN, let move = Move(san: san, position: position) {
+            let sideLabel = position.sideToMove == .white ? "White" : "Black"
+            let pieceLabel = move.piece.kind.description.lowercased()
             switch move.result {
             case let .capture(captured):
                 recCaptures = "captures \(captured.kind.description.lowercased()) on \(captured.square.notation)"
+                recSummary = "\(sideLabel) \(pieceLabel) moves from \(move.start.notation) to \(move.end.notation), capturing the opponent's \(captured.kind.description.lowercased()) on \(captured.square.notation)"
                 motifs.append("winning capture")
             case .castle:
                 recIsCastling = true
+                recSummary = "\(sideLabel) castles the king to safety (\(san))"
                 motifs.append("king safety")
             case .move:
-                break
+                recSummary = "\(sideLabel) \(pieceLabel) moves quietly from \(move.start.notation) to \(move.end.notation) (non-capturing move)"
             }
 
             var nextBoard = Board(position: position)
@@ -111,6 +116,7 @@ public enum FeatureExtractor {
             recommendedMoveIsCheckmate: recIsCheckmate,
             recommendedMoveCaptures: recCaptures,
             recommendedMoveIsCastling: recIsCastling,
+            recommendedMoveSummary: recSummary,
             hangingPieces: hanging,
             pins: pins,
             kingSafety: kingSafety,

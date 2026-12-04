@@ -228,6 +228,9 @@ public final class GameController {
         engineTask?.cancel()
         engineTask = nil
         isEngineThinking = false
+        selectedSquare = nil
+        legalDestinations = []
+        pendingPromotion = nil
         isResigned = true
         isGameOver = true
         let winner = playerColor == .white ? "Black" : "White"
