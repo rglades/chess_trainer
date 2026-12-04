@@ -67,7 +67,7 @@ private final class MockHintService: HintExplaining, @unchecked Sendable {
 final class GameControllerTests: XCTestCase {
     func testPlayerMoveAndUndo() async throws {
         let engine = MockEngine()
-        let controller = GameController(engine: engine, hintService: MockHintService())
+        let controller = GameController(engine: engine, hintService: MockHintService(), openingBook: OpeningBook.shared)
 
         controller.tapSquare(.e2)
         XCTAssertEqual(controller.selectedSquare, .e2)
