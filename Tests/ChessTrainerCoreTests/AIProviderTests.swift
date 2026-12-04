@@ -29,7 +29,7 @@ final class AIProviderTests: XCTestCase {
         XCTAssertEqual(AIProviderConfig.load(from: defaults), localConfig)
     }
 
-    func testAppearanceAndLichessLevelPersistence() {
+    func testAppearanceAndDifficultyLevelPersistence() {
         let suiteName = "ChessTrainer.AppearanceTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -37,7 +37,8 @@ final class AIProviderTests: XCTestCase {
         let appearance = AppearanceSettings(
             boardTheme: .walnutWood,
             pieceStyle: .modernBadge,
-            preferredColorChoice: .random
+            preferredColorChoice: .random,
+            colorScheme: .dark
         )
         appearance.save(to: defaults)
         XCTAssertEqual(AppearanceSettings.load(from: defaults), appearance)
@@ -46,5 +47,18 @@ final class AIProviderTests: XCTestCase {
         level5.save(to: defaults)
         XCTAssertEqual(DifficultyConfig.load(from: defaults), level5)
         XCTAssertEqual(DifficultyPreset.allCases.count, 8)
+        XCTAssertEqual(BoardTheme.allCases.count, 10)
+        XCTAssertEqual(PieceStyle.allCases.count, 9)
+    }
+
+    func testLegacyAppearanceSettingsDecodingDefaultsToDark() throws {
+        // Simulates persisted JSON from an older build that did not store `colorScheme`.
+        let legacyJSON = #"{"boardTheme":"midnight","pieceStyle":"outlined","preferredColorChoice":"black"}"#
+        let decoded = try JSONDecoder().decode(AppearanceSettings.self, from: Data(legacyJSON.utf8))
+
+        XCTAssertEqual(decoded.boardTheme, .midnight)
+        XCTAssertEqual(decoded.pieceStyle, .outlined)
+        XCTAssertEqual(decoded.preferredColorChoice, .black)
+        XCTAssertEqual(decoded.colorScheme, .dark)
     }
 }

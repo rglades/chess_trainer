@@ -90,6 +90,11 @@ public final class GameController {
         self.isHintAvailable = resolvedHintService.isModelAvailable
         updateDerivedState()
 
+        // Pre-warm Stockfish + NNUE weights in the background so Move 1 is instant.
+        Task { [engine] in
+            try? await engine.start()
+        }
+
         if openingBook == nil {
             Task { [weak self] in
                 let loaded = await Task.detached(priority: .utility) {
@@ -112,6 +117,19 @@ public final class GameController {
 
     public var isPlayerTurn: Bool {
         !isGameOver && board.position.sideToMove == playerColor
+    }
+
+    /// Legal moves for the side to move in `from+to` notation (e.g. `e2e4`).
+    public var legalMovesUCI: [String] {
+        guard !isGameOver else { return [] }
+        let side = board.position.sideToMove
+        var moves: [String] = []
+        for piece in board.position.pieces where piece.color == side {
+            for dest in board.legalMoves(forPieceAt: piece.square) {
+                moves.append("\(piece.square.notation)\(dest.notation)")
+            }
+        }
+        return moves
     }
 
     public var canUndo: Bool {
@@ -223,6 +241,9 @@ public final class GameController {
         engineTask?.cancel()
         engineTask = nil
         isEngineThinking = false
+        selectedSquare = nil
+        legalDestinations = []
+        pendingPromotion = nil
         isResigned = true
         isGameOver = true
         let winner = playerColor == .white ? "Black" : "White"

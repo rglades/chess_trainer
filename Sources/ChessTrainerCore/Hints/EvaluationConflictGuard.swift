@@ -26,7 +26,8 @@ public enum EvaluationConflictGuard {
 
     public static func validate(
         explanation: String,
-        context: GroundedHintContext
+        context: GroundedHintContext,
+        fallbackNotice: String? = nil
     ) -> GraduatedHint {
         let trimmed = explanation.trimmingCharacters(in: .whitespacesAndNewlines)
         let evalDisplay = context.analysis.evaluation.displayString(for: context.sideToMove)
@@ -41,7 +42,8 @@ public enum EvaluationConflictGuard {
                 engineEvalDisplay: evalDisplay,
                 bestMoveSAN: context.level == .reveal ? context.analysis.bestMoveSAN : nil,
                 wasOverriddenByGuard: true,
-                openingName: context.features.opening?.displayTitle
+                openingName: context.features.opening?.displayTitle,
+                fallbackNotice: fallbackNotice
             )
         }
 
@@ -53,7 +55,8 @@ public enum EvaluationConflictGuard {
                 engineEvalDisplay: evalDisplay,
                 bestMoveSAN: context.level == .reveal ? context.analysis.bestMoveSAN : nil,
                 wasOverriddenByGuard: true,
-                openingName: context.features.opening?.displayTitle
+                openingName: context.features.opening?.displayTitle,
+                fallbackNotice: fallbackNotice
             )
         }
 
@@ -65,7 +68,8 @@ public enum EvaluationConflictGuard {
                 engineEvalDisplay: evalDisplay,
                 bestMoveSAN: nil,
                 wasOverriddenByGuard: true,
-                openingName: context.features.opening?.displayTitle
+                openingName: context.features.opening?.displayTitle,
+                fallbackNotice: fallbackNotice
             )
         }
 
@@ -75,7 +79,8 @@ public enum EvaluationConflictGuard {
             engineEvalDisplay: evalDisplay,
             bestMoveSAN: context.level == .reveal ? context.analysis.bestMoveSAN : nil,
             wasOverriddenByGuard: false,
-            openingName: context.features.opening?.displayTitle
+            openingName: context.features.opening?.displayTitle,
+            fallbackNotice: fallbackNotice
         )
     }
 

@@ -27,12 +27,38 @@ public protocol ChessEngineProtocol: Sendable {
     func evaluateVariation(fen: String, moveSAN: String, depth: Int) async throws -> VariationEvaluation
 }
 
-/// Actor wrapping `ChessKitEngine.Engine(type: .stockfish)` with an explicit FIFO exclusive queue
-/// so overlapping async callers never interleave UCI commands or steal `responseStream` events.
+/// Actor wrapping `ChessKitEngine.Engine(type: .stockfish)` with:
+/// 1. An explicit FIFO exclusive queue so overlapping callers never interleave UCI commands.
+/// 2. A single uncancellable background `readerTask` over `engine.responseStream`.
+/// 3. Pre-send state arming + watchdog recovery so fast `.readyok`/`.bestmove` replies arriving
+///    during `await engine.send(...)` or `NSPipe` chunk boundaries in `ChessKitEngine` never hang.
 public actor StockfishService: ChessEngineProtocol {
+    private struct SearchResult: Sendable {
+        let bestUCI: String
+        let depth: Int
+        let score: EngineResponse.Info.Score?
+        let pv: [String]
+    }
+
     private let engine: Engine
     private var isStarted = false
     private var lastAppliedDifficulty: DifficultyConfig?
+    private var readerTask: Task<Void, Never>?
+    private var streamGeneration: UInt64 = 0
+
+    // Race-free `isready` tracking
+    private var unconsumedReadyCount = 0
+    private var readyWaiter: CheckedContinuation<Void, Error>?
+
+    // Race-free `go` -> `bestmove` tracking
+    private var isSearching = false
+    private var searchWatchdogFired = false
+    private var searchBestDepth = 0
+    private var searchLatestScore: EngineResponse.Info.Score?
+    private var searchLatestPV: [String] = []
+    private var completedSearchResult: SearchResult?
+    private var searchWaiter: CheckedContinuation<SearchResult, Error>?
+    private var operationGeneration: UInt64 = 0
 
     // Non-reentrant FIFO mutex state
     private var isBusy = false
@@ -67,7 +93,6 @@ public actor StockfishService: ChessEngineProtocol {
     }
 
     public func stop() async {
-        // Acquire exclusive access without throwing so any in-flight search finishes draining first.
         if isBusy {
             await withCheckedContinuation { continuation in
                 waiters.append(continuation)
@@ -82,6 +107,11 @@ public actor StockfishService: ChessEngineProtocol {
                 isBusy = false
             }
         }
+        streamGeneration &+= 1
+        let stopGen = streamGeneration
+        readerTask?.cancel()
+        readerTask = nil
+        handleStreamEnded(generation: stopGen)
         await engine.stop()
         isStarted = false
         lastAppliedDifficulty = nil
@@ -135,31 +165,179 @@ public actor StockfishService: ChessEngineProtocol {
         }
     }
 
+    // MARK: - Single Uncancellable Stream Reader
+
+    private func handleResponse(_ response: EngineResponse, generation: UInt64) {
+        guard generation == streamGeneration else { return }
+        switch response {
+        case .readyok:
+            if let waiter = readyWaiter {
+                readyWaiter = nil
+                waiter.resume()
+            } else {
+                unconsumedReadyCount += 1
+            }
+
+            // If this search's watchdog sent `.stop` + `.isready` because `ChessKitEngine` split
+            // a `bestmove` across two pipe reads, Stockfish replying `.readyok` proves the search
+            // has already finished. Only fire when `searchWatchdogFired` is true so a trailing
+            // `.readyok` from a prior handshake can never end an active search early.
+            if isSearching, searchWatchdogFired, let waiter = searchWaiter {
+                isSearching = false
+                searchWatchdogFired = false
+                searchWaiter = nil
+                if let fallbackMove = searchLatestPV.first {
+                    let result = SearchResult(
+                        bestUCI: fallbackMove,
+                        depth: searchBestDepth,
+                        score: searchLatestScore,
+                        pv: searchLatestPV
+                    )
+                    waiter.resume(returning: result)
+                } else {
+                    waiter.resume(throwing: EngineError.noBestMoveReturned)
+                }
+            }
+
+        case let .info(info):
+            guard isSearching else { return }
+            if let infoDepth = info.depth, infoDepth >= searchBestDepth {
+                searchBestDepth = infoDepth
+                if let score = info.score {
+                    searchLatestScore = score
+                }
+                if let pv = info.pv, !pv.isEmpty {
+                    searchLatestPV = pv
+                }
+            } else {
+                if searchLatestScore == nil, let score = info.score {
+                    searchLatestScore = score
+                }
+                if searchLatestPV.isEmpty, let pv = info.pv, !pv.isEmpty {
+                    searchLatestPV = pv
+                }
+            }
+
+        case let .bestmove(bestUCI, _):
+            guard isSearching else { return }
+            let result = SearchResult(
+                bestUCI: bestUCI,
+                depth: searchBestDepth,
+                score: searchLatestScore,
+                pv: searchLatestPV
+            )
+            isSearching = false
+            if let waiter = searchWaiter {
+                searchWaiter = nil
+                waiter.resume(returning: result)
+            } else {
+                completedSearchResult = result
+            }
+
+        default:
+            break
+        }
+    }
+
+    private func handleStreamEnded(generation: UInt64) {
+        guard generation == streamGeneration else { return }
+        isSearching = false
+        searchWatchdogFired = false
+        operationGeneration &+= 1
+        if let waiter = readyWaiter {
+            readyWaiter = nil
+            waiter.resume(throwing: EngineError.engineStopped)
+        }
+        if let waiter = searchWaiter {
+            searchWaiter = nil
+            waiter.resume(throwing: EngineError.engineStopped)
+        }
+    }
+
+    /// Sends `.isready` (or awaits an in-flight handshake) without any suspension race,
+    /// retrying `.isready` automatically if a pipe read ever splits `readyok\n`.
+    private func sendAndWaitForReadyLocked(sendIsReady: Bool) async throws {
+        if sendIsReady {
+            unconsumedReadyCount = 0
+            await engine.send(command: .isready)
+        }
+
+        if unconsumedReadyCount > 0 {
+            unconsumedReadyCount -= 1
+            return
+        }
+
+        operationGeneration &+= 1
+        let generation = operationGeneration
+        let watchdog = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(800))
+                if Task.isCancelled { break }
+                await self?.sendReadyWatchdogIfCurrent(generation: generation)
+            }
+        }
+        defer {
+            operationGeneration &+= 1
+            watchdog.cancel()
+        }
+
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            if self.unconsumedReadyCount > 0 {
+                self.unconsumedReadyCount -= 1
+                continuation.resume()
+            } else {
+                self.readyWaiter = continuation
+            }
+        }
+    }
+
+    private func sendReadyWatchdogIfCurrent(generation: UInt64) async {
+        guard !Task.isCancelled, operationGeneration == generation, readyWaiter != nil else { return }
+        await engine.send(command: .isready)
+    }
+
+    private func triggerSearchWatchdogIfCurrent(generation: UInt64) async {
+        guard !Task.isCancelled, operationGeneration == generation, isSearching else { return }
+        searchWatchdogFired = true
+        await engine.send(command: .stop)
+        guard !Task.isCancelled, operationGeneration == generation, isSearching else { return }
+        await engine.send(command: .isready)
+    }
+
     // MARK: - Locked UCI Helpers (must only be called inside `withExclusiveAccess`)
 
     private func startLocked() async throws {
-        if isStarted, await engine.isRunning {
+        if isStarted, await engine.isRunning, readerTask != nil {
             return
         }
+
+        streamGeneration &+= 1
+        let currentStreamGen = streamGeneration
+        readerTask?.cancel()
+        readerTask = nil
+        unconsumedReadyCount = 0
 
         await engine.start()
         guard let stream = await engine.responseStream else {
             throw EngineError.engineStopped
         }
 
-        // ChessKitEngine sends `.uci` and `.isready` automatically during start().
-        // Wait for `.readyok` and initial setup completion.
-        for await response in stream {
-            if case .readyok = response {
-                while await !engine.isRunning {
-                    try await Task.sleep(for: .milliseconds(5))
-                }
-                await configureNNUELocked()
-                isStarted = true
-                return
+        // Launch a single background reader task that outlives individual cancelled searches.
+        let task = Task { [weak self] in
+            for await response in stream {
+                await self?.handleResponse(response, generation: currentStreamGen)
             }
+            await self?.handleStreamEnded(generation: currentStreamGen)
         }
-        throw EngineError.engineStopped
+        readerTask = task
+
+        // Wait for ChessKitEngine's initial `.uci` -> `.isready` -> `.readyok` handshake.
+        try await sendAndWaitForReadyLocked(sendIsReady: false)
+        while await !engine.isRunning {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        await configureNNUELocked()
+        isStarted = true
     }
 
     private func analyzeLocked(fen: String, depth: Int, moveTimeMs: Int) async throws -> EngineAnalysis {
@@ -176,6 +354,7 @@ public actor StockfishService: ChessEngineProtocol {
         if let evalSmall = Self.findNNUEURL(named: "nn-37f18f62d772") {
             await engine.send(command: .setoption(id: "EvalFileSmall", value: evalSmall.path))
         }
+        try? await sendAndWaitForReadyLocked(sendIsReady: true)
     }
 
     private static func findNNUEURL(named name: String) -> URL? {
@@ -200,91 +379,86 @@ public actor StockfishService: ChessEngineProtocol {
             await engine.send(command: .setoption(id: "Skill Level", value: "\(config.skillLevel)"))
         }
 
-        await engine.send(command: .isready)
-        guard let stream = await engine.responseStream else {
-            throw EngineError.engineStopped
-        }
-        for await response in stream {
-            if case .readyok = response {
-                lastAppliedDifficulty = config
-                return
-            }
-        }
-        throw EngineError.engineStopped
+        try await sendAndWaitForReadyLocked(sendIsReady: true)
+        lastAppliedDifficulty = config
     }
 
     private func runSearchLocked(fen: String, depth: Int?, moveTimeMs: Int?) async throws -> EngineAnalysis {
         guard let position = Position(fen: fen) else {
             throw EngineError.invalidFEN(fen)
         }
-        guard let stream = await engine.responseStream else {
-            throw EngineError.engineStopped
-        }
+
+        try Task.checkCancellation()
+
+        // Arm search state BEFORE `await engine.send(...)` so fast `.info`/`.bestmove` replies
+        // arriving during the send suspension are never missed!
+        operationGeneration &+= 1
+        let generation = operationGeneration
+        isSearching = true
+        searchWatchdogFired = false
+        searchBestDepth = 0
+        searchLatestScore = nil
+        searchLatestPV = []
+        completedSearchResult = nil
+        searchWaiter = nil
 
         await engine.send(command: .position(.fen(fen)))
         await engine.send(command: .go(depth: depth, movetime: moveTimeMs))
 
-        var bestDepth = 0
-        var latestScore: EngineResponse.Info.Score?
-        var latestPV: [String] = []
         let engineRef = engine
+        let watchdogDelayMs = max(moveTimeMs ?? 1200, 400) + 1500
+        let watchdog = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(watchdogDelayMs))
+            guard !Task.isCancelled else { return }
+            // Force Stockfish to finish & reply `.readyok` in case `EngineMessenger` split `bestmove\n`.
+            await self?.triggerSearchWatchdogIfCurrent(generation: generation)
+        }
+        defer {
+            operationGeneration &+= 1
+            searchWatchdogFired = false
+            watchdog.cancel()
+        }
 
-        return try await withTaskCancellationHandler {
-            for await response in stream {
-                switch response {
-                case let .info(info):
-                    if let infoDepth = info.depth, infoDepth >= bestDepth {
-                        bestDepth = infoDepth
-                        if let score = info.score {
-                            latestScore = score
-                        }
-                        if let pv = info.pv, !pv.isEmpty {
-                            latestPV = pv
-                        }
-                    } else {
-                        if latestScore == nil, let score = info.score {
-                            latestScore = score
-                        }
-                        if latestPV.isEmpty, let pv = info.pv, !pv.isEmpty {
-                            latestPV = pv
-                        }
-                    }
-                case let .bestmove(bestUCI, _):
-                    try Task.checkCancellation()
-                    guard bestUCI != "(none)" else {
-                        throw EngineError.noBestMoveReturned
-                    }
-                    let pvUCI = latestPV.isEmpty ? [bestUCI] : latestPV
-                    let pvSAN = Self.convertUCILineToSAN(uciMoves: pvUCI, startingPosition: position)
-                    let bestSAN = Self.convertUCIMoveToSAN(uciMove: bestUCI, in: position) ?? pvSAN.first ?? bestUCI
-
-                    let cpInt = latestScore?.cp.map { Int($0.rounded()) }
-                    let evaluation = EngineEvaluation.fromSideToMove(
-                        centipawns: cpInt,
-                        mate: latestScore?.mate,
-                        sideToMove: position.sideToMove
-                    )
-
-                    return EngineAnalysis(
-                        fen: fen,
-                        bestMoveUCI: bestUCI,
-                        bestMoveSAN: bestSAN,
-                        evaluation: evaluation,
-                        principalVariationUCI: pvUCI,
-                        principalVariationSAN: pvSAN,
-                        depth: max(bestDepth, 1)
-                    )
-                default:
-                    break
+        let result: SearchResult = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                if let alreadyDone = self.completedSearchResult {
+                    self.completedSearchResult = nil
+                    continuation.resume(returning: alreadyDone)
+                } else {
+                    self.searchWaiter = continuation
                 }
             }
-
-            throw EngineError.engineStopped
         } onCancel: {
             Task {
                 await engineRef.send(command: .stop)
             }
         }
+
+        try Task.checkCancellation()
+        guard result.bestUCI != "(none)" else {
+            throw EngineError.noBestMoveReturned
+        }
+
+        let pvUCI = result.pv.isEmpty ? [result.bestUCI] : result.pv
+        let pvSAN = Self.convertUCILineToSAN(uciMoves: pvUCI, startingPosition: position)
+        let bestSAN = Self.convertUCIMoveToSAN(uciMove: result.bestUCI, in: position) ?? pvSAN.first ?? result.bestUCI
+
+        let cpInt = result.score?.cp.map { Int($0.rounded()) }
+        let evaluation = EngineEvaluation.fromSideToMove(
+            centipawns: cpInt,
+            mate: result.score?.mate,
+            sideToMove: position.sideToMove
+        )
+
+        return EngineAnalysis(
+            fen: fen,
+            bestMoveUCI: result.bestUCI,
+            bestMoveSAN: bestSAN,
+            evaluation: evaluation,
+            principalVariationUCI: pvUCI,
+            principalVariationSAN: pvSAN,
+            depth: max(result.depth, 1)
+        )
     }
 
     // MARK: - UCI <-> SAN Conversion

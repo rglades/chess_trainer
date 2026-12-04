@@ -53,18 +53,29 @@ struct SettingsView: View {
             .navigationTitle("Settings")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("Cancel") {
+                        controller.appearance.colorScheme.applyToWindows()
+                        dismiss()
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
                         controller.updateAppearance(appearance)
                         controller.updateDifficulty(resolvedDifficultyConfig)
                         controller.updateAIProvider(providerConfig)
+                        appearance.colorScheme.applyToWindows()
                         dismiss()
                     }
                     .buttonStyle(.borderedProminent)
                 }
             }
+        }
+        .preferredColorScheme(appearance.colorScheme.swiftUIScheme)
+        .onChange(of: appearance.colorScheme) { _, newScheme in
+            newScheme.applyToWindows()
+        }
+        .onDisappear {
+            controller.appearance.colorScheme.applyToWindows()
         }
         #if os(macOS)
         .frame(minWidth: 500, minHeight: 580)
@@ -75,18 +86,27 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var appearanceSection: some View {
-        Section("Board & Pieces Appearance") {
+        Section("Appearance") {
+            Picker("App Theme", selection: $appearance.colorScheme) {
+                ForEach(ColorSchemePreference.allCases) { scheme in
+                    Text(scheme.displayName).tag(scheme)
+                }
+            }
+            .pickerStyle(.segmented)
+
             Picker("Board Theme", selection: $appearance.boardTheme) {
                 ForEach(BoardTheme.allCases) { theme in
                     Text(theme.displayName).tag(theme)
                 }
             }
+            .accessibilityIdentifier("boardThemePicker")
 
             Picker("Piece Style", selection: $appearance.pieceStyle) {
                 ForEach(PieceStyle.allCases) { style in
                     Text(style.displayName).tag(style)
                 }
             }
+            .accessibilityIdentifier("pieceStylePicker")
 
             // Live mini board + piece preview
             HStack(spacing: 12) {
@@ -136,6 +156,7 @@ struct SettingsView: View {
                     Text(kind.displayName).tag(kind)
                 }
             }
+            .accessibilityIdentifier("aiProviderPicker")
             .onChange(of: providerConfig.kind) { _, _ in
                 statusBanner = nil
             }
@@ -253,13 +274,15 @@ struct SettingsView: View {
     private var engineDifficultySection: some View {
         Section("Stockfish Strength") {
             Toggle("Custom UCI Settings", isOn: $useCustomSettings)
+                .accessibilityIdentifier("customUCIToggle")
 
             if !useCustomSettings {
-                Picker("Lichess Level", selection: $selectedPreset) {
+                Picker("Difficulty Level", selection: $selectedPreset) {
                     ForEach(DifficultyPreset.allCases) { preset in
                         Text(preset.displayName).tag(preset)
                     }
                 }
+                .accessibilityIdentifier("difficultyLevelPicker")
             } else {
                 Picker("Strength Mode", selection: $mode) {
                     Text("Elo Ladder").tag(DifficultyMode.elo)

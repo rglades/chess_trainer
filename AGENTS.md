@@ -4,7 +4,7 @@ Cross-platform SwiftUI + Swift Package Manager chess training app (iOS 26+ / mac
 
 ## Architecture
 - **`Sources/ChessTrainerCore/Engine/`**: `StockfishService` actor wrapping `ChessKitEngine.Engine(type: .stockfish)` with `DifficultyConfig` (`UCI_LimitStrength` + `UCI_Elo` 1320–3190, `Skill Level` 0–20 with depth/time caps) and White-normalized `EngineEvaluation`.
-- **`Sources/ChessTrainerCore/Openings/`**: `OpeningBook` prefix-indexed lookup over bundled Lichess ECO TSVs (`Sources/ChessTrainerCore/Resources/Openings/*.tsv`).
+- **`Sources/ChessTrainerCore/Openings/`**: `OpeningBook` prefix-indexed lookup over bundled ECO TSVs (`Sources/ChessTrainerCore/Resources/Openings/*.tsv`).
 - **`Sources/ChessTrainerCore/Analysis/`**: `FeatureExtractor` & `PositionFeatures` extracting material balance, hanging pieces, pins, king safety, pawn structure, and tactical motifs.
 - **`Sources/ChessTrainerCore/Hints/`**: `FoundationModelsHintService`, `HintPromptBuilder`, `EvaluateVariationTool` (`FoundationModels.Tool` backed by Stockfish), and `EvaluationConflictGuard`.
 - **`Sources/ChessTrainerCore/Game/`**: `@MainActor @Observable GameController` managing game state, undo snapshots, opening updates, and cached graduated hints (Level 1 Area → Level 2 Idea → Level 3 Reveal).

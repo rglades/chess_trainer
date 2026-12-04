@@ -238,6 +238,31 @@ struct TestRunner {
             )
             try expect(!reveal.text.isEmpty, "Expected non-empty Level 3 hint")
             logLine("  [LLM L3]: \(reveal.text)")
+
+            // Audit 3 more diverse positions (Pin, Hanging Piece, Losing Position)
+            let scenarios: [(name: String, fen: String, side: Piece.Color)] = [
+                ("Diagonal Pin", "8/3k4/2n5/1B6/8/8/4P3/4K3 w - - 0 1", .white),
+                ("Hanging Knight", "4k3/8/8/4n3/8/8/8/4R1K1 w - - 0 1", .white),
+                ("Losing Defensive Position", "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR w KQkq - 0 1", .white)
+            ]
+            for scenario in scenarios {
+                let pos = Position(fen: scenario.fen)!
+                let scAnalysis = try await service.analyze(fen: scenario.fen, depth: 8, moveTimeMs: 300)
+                let scFeatures = FeatureExtractor.extract(position: pos, recommendedMoveSAN: scAnalysis.bestMoveSAN)
+                let l1 = try await hintService.generateHint(
+                    context: GroundedHintContext(analysis: scAnalysis, features: scFeatures, sideToMove: scenario.side, level: .nudge)
+                )
+                let l3 = try await hintService.generateHint(
+                    context: GroundedHintContext(analysis: scAnalysis, features: scFeatures, sideToMove: scenario.side, level: .reveal)
+                )
+                logLine("  [\(scenario.name) | best=\(scAnalysis.bestMoveSAN) eval=\(scAnalysis.evaluation.displayString)]")
+                logLine("    L1: \(l1.text)")
+                logLine("    L3: \(l3.text)")
+                try expect(!l1.text.lowercased().contains("the engine"), "L1 should not mention 'the engine'")
+                try expect(!l3.text.lowercased().contains("the engine"), "L3 should not mention 'the engine'")
+                try expect(!l3.text.lowercased().contains("great choice"), "L3 should not praise unplayed move")
+                try expect(!l3.text.lowercased().contains("student"), "L3 should not call player 'student'")
+            }
         }
 
         // 5. StockfishService (Live Engine)
@@ -270,6 +295,32 @@ struct TestRunner {
             let (r1, r2) = try await (a1, a2)
             try expect(Move(san: r1.bestMoveSAN, position: .standard) != nil, "Expected legal move for concurrent call 1")
             try expectEqual(r2.bestMoveSAN, "Qxf7#")
+
+            // Cancelling a search mid-flight must NOT kill the stream for the next search.
+            let cancelledTask = Task {
+                try await service.analyze(fen: startFen, depth: 18, moveTimeMs: 2000)
+            }
+            try await Task.sleep(for: .milliseconds(25))
+            cancelledTask.cancel()
+            _ = try? await cancelledTask.value
+
+            let afterCancel = try await service.analyze(fen: mateFen, depth: 6, moveTimeMs: 300)
+            try expectEqual(afterCancel.bestMoveSAN, "Qxf7#")
+
+            // Simulate 8 full alternating bestMove(level7) + analyze(depth 10) cycles to verify
+            // difficulty-switching `isready` handshakes never race or drop responses.
+            var simBoard = Board(position: .standard)
+            for _ in 0..<8 {
+                let fen = FENParser.convert(position: simBoard.position)
+                let moveRes = try await service.bestMove(fen: fen, difficulty: DifficultyPreset.level7.config)
+                guard let parsed = EngineLANParser.parse(move: moveRes.bestMoveUCI, for: simBoard.position.sideToMove, in: simBoard.position),
+                      simBoard.move(pieceAt: parsed.start, to: parsed.end) != nil
+                else {
+                    throw TestFailure(description: "Invalid move \(moveRes.bestMoveUCI) in stress loop")
+                }
+                let postFen = FENParser.convert(position: simBoard.position)
+                _ = try await service.analyze(fen: postFen, depth: 10, moveTimeMs: 80)
+            }
         }
 
         // 6. GameController
@@ -363,7 +414,8 @@ struct TestRunner {
             let appearance = AppearanceSettings(
                 boardTheme: .walnutWood,
                 pieceStyle: .modernBadge,
-                preferredColorChoice: .random
+                preferredColorChoice: .random,
+                colorScheme: .dark
             )
             appearance.save(to: defaults)
             try expectEqual(AppearanceSettings.load(from: defaults), appearance)

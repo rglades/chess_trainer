@@ -62,4 +62,26 @@ final class EvaluationConflictGuardTests: XCTestCase {
         XCTAssertNil(result.bestMoveSAN)
         XCTAssertFalse(result.text.contains("Nf3"))
     }
+
+    func testPreservesFallbackNoticeOnNormalAndOverriddenHints() {
+        let notice = "Apple Intelligence model disconnected — showing basic board hint."
+
+        let normalCtx = makeContext(eval: .centipawns(40), level: .reveal)
+        let normalResult = EvaluationConflictGuard.validate(
+            explanation: "Nf3 develops the knight cleanly.",
+            context: normalCtx,
+            fallbackNotice: notice
+        )
+        XCTAssertFalse(normalResult.wasOverriddenByGuard)
+        XCTAssertEqual(normalResult.fallbackNotice, notice)
+
+        let conflictCtx = makeContext(eval: .centipawns(-200), level: .reveal)
+        let conflictResult = EvaluationConflictGuard.validate(
+            explanation: "Nf3 is a winning move for White.",
+            context: conflictCtx,
+            fallbackNotice: notice
+        )
+        XCTAssertTrue(conflictResult.wasOverriddenByGuard)
+        XCTAssertEqual(conflictResult.fallbackNotice, notice)
+    }
 }

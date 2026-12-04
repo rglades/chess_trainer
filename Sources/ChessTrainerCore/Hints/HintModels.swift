@@ -46,6 +46,7 @@ public struct GraduatedHint: Sendable, Equatable {
     public let bestMoveSAN: String?
     public let wasOverriddenByGuard: Bool
     public let openingName: String?
+    public let fallbackNotice: String?
 
     public init(
         level: HintLevel,
@@ -53,7 +54,8 @@ public struct GraduatedHint: Sendable, Equatable {
         engineEvalDisplay: String,
         bestMoveSAN: String?,
         wasOverriddenByGuard: Bool,
-        openingName: String?
+        openingName: String?,
+        fallbackNotice: String? = nil
     ) {
         self.level = level
         self.text = text
@@ -61,6 +63,7 @@ public struct GraduatedHint: Sendable, Equatable {
         self.bestMoveSAN = bestMoveSAN
         self.wasOverriddenByGuard = wasOverriddenByGuard
         self.openingName = openingName
+        self.fallbackNotice = fallbackNotice
     }
 }
 

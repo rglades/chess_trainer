@@ -110,6 +110,7 @@ public struct PositionFeatures: Sendable, Equatable {
     public let recommendedMoveIsCheckmate: Bool
     public let recommendedMoveCaptures: String?
     public let recommendedMoveIsCastling: Bool
+    public let recommendedMoveSummary: String?
     public let hangingPieces: [HangingPiece]
     public let pins: [PinInfo]
     public let kingSafety: KingSafetySummary
@@ -126,6 +127,7 @@ public struct PositionFeatures: Sendable, Equatable {
         recommendedMoveIsCheckmate: Bool,
         recommendedMoveCaptures: String?,
         recommendedMoveIsCastling: Bool,
+        recommendedMoveSummary: String? = nil,
         hangingPieces: [HangingPiece],
         pins: [PinInfo],
         kingSafety: KingSafetySummary,
@@ -141,6 +143,7 @@ public struct PositionFeatures: Sendable, Equatable {
         self.recommendedMoveIsCheckmate = recommendedMoveIsCheckmate
         self.recommendedMoveCaptures = recommendedMoveCaptures
         self.recommendedMoveIsCastling = recommendedMoveIsCastling
+        self.recommendedMoveSummary = recommendedMoveSummary
         self.hangingPieces = hangingPieces
         self.pins = pins
         self.kingSafety = kingSafety
@@ -150,7 +153,7 @@ public struct PositionFeatures: Sendable, Equatable {
     }
 
     /// Renders a crisp, deterministic plain-text fact sheet for the LLM prompt.
-    public func formattedFactSheet() -> String {
+    public func formattedFactSheet(includeMoveDetails: Bool = true) -> String {
         var lines: [String] = []
         lines.append("Side to move: \(sideToMove)")
         if let opening {
@@ -161,38 +164,48 @@ public struct PositionFeatures: Sendable, Equatable {
             lines.append("Current status: \(sideToMove) king is currently in check.")
         }
 
-        if recommendedMoveIsCheckmate {
-            lines.append("Recommended move effect: Delivers checkmate.")
-        } else if recommendedMoveGivesCheck {
-            lines.append("Recommended move effect: Delivers check.")
-        }
-        if let capture = recommendedMoveCaptures {
-            lines.append("Recommended move capture: \(capture).")
-        }
-        if recommendedMoveIsCastling {
-            lines.append("Recommended move effect: Castles the king to safety.")
+        if includeMoveDetails {
+            if let summary = recommendedMoveSummary {
+                lines.append("Recommended move action: \(summary)")
+            }
+            if recommendedMoveIsCheckmate {
+                lines.append("Recommended move effect: Delivers checkmate.")
+            } else if recommendedMoveGivesCheck {
+                lines.append("Recommended move effect: Delivers check.")
+            }
+            if let capture = recommendedMoveCaptures {
+                lines.append("Recommended move capture: \(capture).")
+            }
+            if recommendedMoveIsCastling {
+                lines.append("Recommended move effect: Castles the king to safety.")
+            }
         }
 
         if !pins.isEmpty {
             let pinStrings = pins.map { pin in
                 let kind = pin.isAbsolute ? "absolute pin" : "relative pin"
-                return "\(pin.pinnerColor) \(pin.pinnerPiece) on \(pin.pinnerSquare) creates a \(kind) on \(pin.pinnedPiece) (\(pin.pinnedSquare)) against \(pin.targetPiece) (\(pin.targetSquare)) along the \(pin.lineDirection)"
+                if pin.pinnerColor == sideToMove {
+                    return "\(sideToMove) (to move) is pinning the opponent's \(pin.pinnedPiece) on \(pin.pinnedSquare) to the opponent's \(pin.targetPiece) on \(pin.targetSquare) with \(sideToMove)'s \(pin.pinnerPiece) on \(pin.pinnerSquare) (\(kind), \(pin.lineDirection))"
+                } else {
+                    return "Opponent's \(pin.pinnerPiece) on \(pin.pinnerSquare) is pinning \(sideToMove)'s \(pin.pinnedPiece) on \(pin.pinnedSquare) to \(sideToMove)'s \(pin.targetPiece) on \(pin.targetSquare) (\(kind), \(pin.lineDirection))"
+                }
             }
-            lines.append("Pins: " + pinStrings.joined(separator: "; "))
+            lines.append("Pins on board: " + pinStrings.joined(separator: "; "))
         } else {
-            lines.append("Pins: None")
+            lines.append("Pins on board: None")
         }
 
         if !hangingPieces.isEmpty {
             let hangingStrings = hangingPieces.map { hp in
-                "\(hp.color) \(hp.pieceName) on \(hp.square) (targeted by \(hp.attackedBy.joined(separator: ", ")), defended \(hp.defendedByCount)x)"
+                let owner = hp.color == sideToMove ? "\(sideToMove)'s own" : "Opponent's"
+                return "\(owner) \(hp.pieceName) on \(hp.square) (targeted by \(hp.attackedBy.joined(separator: ", ")), defended \(hp.defendedByCount)x)"
             }
             lines.append("Undefended pieces: " + hangingStrings.joined(separator: "; "))
         } else {
             lines.append("Undefended pieces: None")
         }
 
-        lines.append("King safety: White \(kingSafety.whiteStatus) (pawn shield \(kingSafety.whitePawnShieldCount), nearby opposing pieces \(kingSafety.whiteNearbyAttackers)); Black \(kingSafety.blackStatus) (pawn shield \(kingSafety.blackPawnShieldCount), nearby opposing pieces \(kingSafety.blackNearbyAttackers))")
+        lines.append("King safety: White \(kingSafety.whiteStatus) (nearby opposing pieces: \(kingSafety.whiteNearbyAttackers)); Black \(kingSafety.blackStatus) (nearby opposing pieces: \(kingSafety.blackNearbyAttackers))")
 
         var pawnNotes: [String] = []
         if !pawnStructure.whiteIsolated.isEmpty { pawnNotes.append("White isolated on \(pawnStructure.whiteIsolated.joined(separator: ", "))") }

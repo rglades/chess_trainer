@@ -58,4 +58,24 @@ final class FeatureExtractorTests: XCTestCase {
         XCTAssertTrue(features.pawnStructure.whiteIsolated.contains("h5"))
         XCTAssertTrue(features.pawnStructure.whitePassed.contains("h5"))
     }
+
+    func testRecommendedMoveSummaryAndFactSheetMoveDetailSuppression() {
+        // Quiet move
+        let quiet = FeatureExtractor.extract(position: .standard, recommendedMoveSAN: "e4")
+        XCTAssertEqual(quiet.recommendedMoveSummary, "White pawn moves quietly from e2 to e4 (non-capturing move)")
+        XCTAssertTrue(quiet.formattedFactSheet(includeMoveDetails: true).contains("Recommended move action:"))
+        XCTAssertFalse(quiet.formattedFactSheet(includeMoveDetails: false).contains("Recommended move action:"))
+
+        // Castling
+        let castlePos = Position(fen: "r3k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K2R w KQkq - 0 1")!
+        let castle = FeatureExtractor.extract(position: castlePos, recommendedMoveSAN: "O-O")
+        XCTAssertTrue(castle.recommendedMoveIsCastling)
+        XCTAssertEqual(castle.recommendedMoveSummary, "White castles the king to safety (O-O)")
+
+        // Quiet promotion
+        let promoPos = Position(fen: "4k3/P7/8/8/8/8/8/4K3 w - - 0 1")!
+        let promo = FeatureExtractor.extract(position: promoPos, recommendedMoveSAN: "a8=Q+")
+        XCTAssertEqual(promo.recommendedMoveSummary, "White pawn moves from a7 to a8 and promotes to a queen")
+        XCTAssertTrue(promo.tacticalMotifs.contains("pawn promotion"))
+    }
 }

@@ -5,6 +5,13 @@ struct MoveHistoryView: View {
     let controller: GameController
     @Binding var showSettings: Bool
     @Binding var showNewGame: Bool
+    var isWideLayout: Bool = false
+
+    @State private var isHintCollapsed = false
+
+    private var isHintExpanded: Bool {
+        controller.isHintAvailable && controller.currentHint != nil && !isHintCollapsed
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -13,6 +20,12 @@ struct MoveHistoryView: View {
                 HStack {
                     Text(controller.statusMessage)
                         .font(.headline)
+                        .accessibilityIdentifier("statusMessageLabel")
+                        .accessibilityValue(
+                            ProcessInfo.processInfo.arguments.contains("-UITesting")
+                                ? controller.legalMovesUCI.joined(separator: ",")
+                                : ""
+                        )
                     Spacer()
                     if controller.isEngineThinking {
                         ProgressView()
@@ -33,51 +46,57 @@ struct MoveHistoryView: View {
 
             Divider()
 
-            // Balance Meter + Move List
-            HStack(alignment: .top, spacing: 10) {
-                EvalBarView(
-                    evaluation: controller.currentEvaluation,
-                    isFlipped: controller.isFlipped
-                )
+            // Balance Meter + Move List (temporarily tucked away on compact portrait while a hint is expanded so the hint fills the bottom half cleanly)
+            if isWideLayout || !isHintExpanded {
+                HStack(alignment: .top, spacing: 10) {
+                    EvalBarView(
+                        evaluation: controller.currentEvaluation,
+                        isFlipped: controller.isFlipped
+                    )
 
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 5) {
-                            ForEach(movePairs, id: \.number) { pair in
-                                HStack(spacing: 6) {
-                                    Text("\(pair.number).")
-                                        .font(.caption.monospacedDigit())
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 24, alignment: .trailing)
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 5) {
+                                ForEach(movePairs, id: \.number) { pair in
+                                    HStack(spacing: 6) {
+                                        Text("\(pair.number).")
+                                            .font(.caption.monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                            .frame(width: 24, alignment: .trailing)
 
-                                    moveCell(pair.white)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                                    if let black = pair.black {
-                                        moveCell(black)
+                                        moveCell(pair.white)
                                             .frame(maxWidth: .infinity, alignment: .leading)
-                                    } else {
-                                        Spacer()
-                                            .frame(maxWidth: .infinity)
+
+                                        if let black = pair.black {
+                                            moveCell(black)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                        } else {
+                                            Spacer()
+                                                .frame(maxWidth: .infinity)
+                                        }
                                     }
+                                    .id(pair.number)
                                 }
-                                .id(pair.number)
                             }
+                            .padding(.vertical, 4)
                         }
-                        .padding(.vertical, 4)
-                    }
-                    .onChange(of: controller.moveRecords.count) { _, _ in
-                        if let lastNumber = movePairs.last?.number {
-                            withAnimation {
-                                proxy.scrollTo(lastNumber, anchor: .bottom)
+                        .onChange(of: controller.moveRecords.count) { _, _ in
+                            if let lastNumber = movePairs.last?.number {
+                                withAnimation {
+                                    proxy.scrollTo(lastNumber, anchor: .bottom)
+                                }
                             }
                         }
                     }
                 }
+                .frame(maxHeight: .infinity)
             }
-            .frame(maxHeight: .infinity)
 
-            HintPanelView(controller: controller)
+            HintPanelView(
+                controller: controller,
+                isHintCollapsed: $isHintCollapsed,
+                fillAvailableHeight: !isWideLayout
+            )
 
             Divider()
 
@@ -88,6 +107,7 @@ struct MoveHistoryView: View {
                 } label: {
                     Label("New", systemImage: "plus.circle")
                 }
+                .accessibilityIdentifier("newGameButton")
 
                 Button {
                     controller.undoMove()
@@ -95,18 +115,21 @@ struct MoveHistoryView: View {
                     Label("Undo", systemImage: "arrow.uturn.backward")
                 }
                 .disabled(!controller.canUndo)
+                .accessibilityIdentifier("undoButton")
 
                 Button {
                     controller.flipBoard()
                 } label: {
                     Label("Flip", systemImage: "arrow.up.arrow.down")
                 }
+                .accessibilityIdentifier("flipButton")
 
                 Button {
                     showSettings = true
                 } label: {
                     Label("Settings", systemImage: "slider.horizontal.3")
                 }
+                .accessibilityIdentifier("settingsButton")
 
                 Spacer()
 
@@ -116,6 +139,7 @@ struct MoveHistoryView: View {
                     Text("Resign")
                 }
                 .disabled(controller.isGameOver)
+                .accessibilityIdentifier("resignButton")
             }
             .buttonStyle(.bordered)
             .labelStyle(.iconOnly)
