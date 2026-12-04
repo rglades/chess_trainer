@@ -8,6 +8,11 @@ public enum BoardTheme: String, Codable, Sendable, CaseIterable, Identifiable {
     case slateBlue
     case midnight
     case marble
+    case royalPurple
+    case cherryWood
+    case oceanTeal
+    case desertSand
+    case obsidian
 
     public var id: String { rawValue }
 
@@ -18,6 +23,11 @@ public enum BoardTheme: String, Codable, Sendable, CaseIterable, Identifiable {
         case .slateBlue: "Slate Blue"
         case .midnight: "Midnight"
         case .marble: "Marble"
+        case .royalPurple: "Royal Purple"
+        case .cherryWood: "Cherry Wood"
+        case .oceanTeal: "Ocean Teal"
+        case .desertSand: "Desert Sand"
+        case .obsidian: "Obsidian"
         }
     }
 
@@ -28,6 +38,11 @@ public enum BoardTheme: String, Codable, Sendable, CaseIterable, Identifiable {
         case .slateBlue: (0.87, 0.91, 0.94)
         case .midnight: (0.44, 0.49, 0.56)
         case .marble: (0.95, 0.95, 0.96)
+        case .royalPurple: (0.93, 0.90, 0.96)
+        case .cherryWood: (0.95, 0.87, 0.78)
+        case .oceanTeal: (0.87, 0.94, 0.94)
+        case .desertSand: (0.96, 0.92, 0.83)
+        case .obsidian: (0.36, 0.38, 0.42)
         }
     }
 
@@ -38,6 +53,11 @@ public enum BoardTheme: String, Codable, Sendable, CaseIterable, Identifiable {
         case .slateBlue: (0.49, 0.61, 0.71)
         case .midnight: (0.20, 0.24, 0.30)
         case .marble: (0.58, 0.62, 0.66)
+        case .royalPurple: (0.48, 0.36, 0.62)
+        case .cherryWood: (0.62, 0.27, 0.22)
+        case .oceanTeal: (0.21, 0.50, 0.55)
+        case .desertSand: (0.76, 0.56, 0.36)
+        case .obsidian: (0.15, 0.16, 0.19)
         }
     }
 }
@@ -48,6 +68,11 @@ public enum PieceStyle: String, Codable, Sendable, CaseIterable, Identifiable {
     case outlined
     case modernBadge
     case minimalist
+    case ivoryAndEbony
+    case royalGold
+    case neonGlow
+    case woodenTokens
+    case boldHighContrast
 
     public var id: String { rawValue }
 
@@ -57,6 +82,11 @@ public enum PieceStyle: String, Codable, Sendable, CaseIterable, Identifiable {
         case .outlined: "Traditional Outlined"
         case .modernBadge: "Modern Token"
         case .minimalist: "Minimalist Letters"
+        case .ivoryAndEbony: "Ivory & Ebony"
+        case .royalGold: "Royal Gold"
+        case .neonGlow: "Neon Glow"
+        case .woodenTokens: "Wooden Tiles"
+        case .boldHighContrast: "High Contrast"
         }
     }
 }

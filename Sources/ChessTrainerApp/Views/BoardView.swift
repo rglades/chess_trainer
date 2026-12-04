@@ -241,6 +241,104 @@ struct PieceGlyphView: View {
                     .font(.system(size: size * 0.36, weight: .bold, design: .rounded))
                     .foregroundStyle(piece.color == .white ? Color(white: 0.12) : Color.white)
             }
+
+        case .ivoryAndEbony:
+            Text(filledSymbol)
+                .font(.system(size: size * 0.74))
+                .foregroundStyle(
+                    piece.color == .white
+                        ? Color(red: 1.0, green: 0.96, blue: 0.87)
+                        : Color(red: 0.14, green: 0.09, blue: 0.07)
+                )
+                .shadow(
+                    color: piece.color == .white ? Color(red: 0.28, green: 0.18, blue: 0.10).opacity(0.75) : Color(red: 0.96, green: 0.89, blue: 0.76).opacity(0.35),
+                    radius: 1.2,
+                    x: 0,
+                    y: 1
+                )
+
+        case .royalGold:
+            Text(filledSymbol)
+                .font(.system(size: size * 0.74))
+                .foregroundStyle(
+                    piece.color == .white
+                        ? LinearGradient(
+                            colors: [Color(red: 1.0, green: 0.91, blue: 0.56), Color(red: 0.84, green: 0.62, blue: 0.18)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        : LinearGradient(
+                            colors: [Color(red: 0.32, green: 0.35, blue: 0.42), Color(red: 0.10, green: 0.11, blue: 0.15)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                )
+                .shadow(
+                    color: piece.color == .white ? .black.opacity(0.75) : .white.opacity(0.35),
+                    radius: 1.2,
+                    x: 0,
+                    y: 1
+                )
+
+        case .neonGlow:
+            Text(filledSymbol)
+                .font(.system(size: size * 0.74))
+                .foregroundStyle(
+                    piece.color == .white
+                        ? Color(red: 0.36, green: 0.92, blue: 0.96)
+                        : Color(red: 1.0, green: 0.34, blue: 0.56)
+                )
+                .shadow(
+                    color: (piece.color == .white
+                        ? Color(red: 0.20, green: 0.85, blue: 0.95)
+                        : Color(red: 0.98, green: 0.20, blue: 0.48)
+                    ).opacity(0.8),
+                    radius: max(2.5, size * 0.08),
+                    x: 0,
+                    y: 0
+                )
+
+        case .woodenTokens:
+            ZStack {
+                RoundedRectangle(cornerRadius: size * 0.22)
+                    .fill(
+                        piece.color == .white
+                            ? Color(red: 0.95, green: 0.86, blue: 0.70)
+                            : Color(red: 0.31, green: 0.19, blue: 0.12)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: size * 0.22)
+                            .stroke(
+                                piece.color == .white
+                                    ? Color(red: 0.56, green: 0.39, blue: 0.22).opacity(0.7)
+                                    : Color(red: 0.85, green: 0.70, blue: 0.50).opacity(0.55),
+                                lineWidth: max(1.3, size * 0.032)
+                            )
+                    )
+                    .padding(size * 0.12)
+                    .shadow(color: .black.opacity(0.28), radius: 1.5, x: 0, y: 1)
+                Text(filledSymbol)
+                    .font(.system(size: size * 0.50))
+                    .foregroundStyle(
+                        piece.color == .white
+                            ? Color(red: 0.24, green: 0.14, blue: 0.08)
+                            : Color(red: 0.97, green: 0.89, blue: 0.74)
+                    )
+            }
+
+        case .boldHighContrast:
+            ZStack {
+                RoundedRectangle(cornerRadius: size * 0.26)
+                    .fill(piece.color == .white ? Color.white : Color.black)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: size * 0.26)
+                            .stroke(piece.color == .white ? Color.black : Color.white, lineWidth: max(2, size * 0.05))
+                    )
+                    .padding(size * 0.11)
+                Text(filledSymbol)
+                    .font(.system(size: size * 0.52, weight: .bold))
+                    .foregroundStyle(piece.color == .white ? Color.black : Color.white)
+            }
         }
     }
 
