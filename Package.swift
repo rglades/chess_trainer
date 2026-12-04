@@ -35,7 +35,10 @@ let package = Package(
         ),
         .executableTarget(
             name: "ChessTrainerApp",
-            dependencies: ["ChessTrainerCore"]
+            dependencies: ["ChessTrainerCore"],
+            resources: [
+                .process("Assets.xcassets")
+            ]
         ),
         .executableTarget(
             name: "ChessTrainerTestsCLI",

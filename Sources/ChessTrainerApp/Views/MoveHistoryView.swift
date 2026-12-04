@@ -21,6 +21,11 @@ struct MoveHistoryView: View {
                     Text(controller.statusMessage)
                         .font(.headline)
                         .accessibilityIdentifier("statusMessageLabel")
+                        .accessibilityValue(
+                            ProcessInfo.processInfo.arguments.contains("-UITesting")
+                                ? controller.legalMovesUCI.joined(separator: ",")
+                                : ""
+                        )
                     Spacer()
                     if controller.isEngineThinking {
                         ProgressView()

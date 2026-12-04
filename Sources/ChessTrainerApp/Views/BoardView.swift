@@ -183,6 +183,7 @@ struct BoardView: View {
                             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
                         }
                         .buttonStyle(.plain)
+                        .accessibilityIdentifier("promote_\(kind.description.lowercased())")
                     }
                 }
                 Button("Cancel", role: .cancel) {

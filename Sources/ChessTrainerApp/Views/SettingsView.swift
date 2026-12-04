@@ -99,12 +99,14 @@ struct SettingsView: View {
                     Text(theme.displayName).tag(theme)
                 }
             }
+            .accessibilityIdentifier("boardThemePicker")
 
             Picker("Piece Style", selection: $appearance.pieceStyle) {
                 ForEach(PieceStyle.allCases) { style in
                     Text(style.displayName).tag(style)
                 }
             }
+            .accessibilityIdentifier("pieceStylePicker")
 
             // Live mini board + piece preview
             HStack(spacing: 12) {
@@ -154,6 +156,7 @@ struct SettingsView: View {
                     Text(kind.displayName).tag(kind)
                 }
             }
+            .accessibilityIdentifier("aiProviderPicker")
             .onChange(of: providerConfig.kind) { _, _ in
                 statusBanner = nil
             }
@@ -271,6 +274,7 @@ struct SettingsView: View {
     private var engineDifficultySection: some View {
         Section("Stockfish Strength") {
             Toggle("Custom UCI Settings", isOn: $useCustomSettings)
+                .accessibilityIdentifier("customUCIToggle")
 
             if !useCustomSettings {
                 Picker("Difficulty Level", selection: $selectedPreset) {
@@ -278,6 +282,7 @@ struct SettingsView: View {
                         Text(preset.displayName).tag(preset)
                     }
                 }
+                .accessibilityIdentifier("difficultyLevelPicker")
             } else {
                 Picker("Strength Mode", selection: $mode) {
                     Text("Elo Ladder").tag(DifficultyMode.elo)

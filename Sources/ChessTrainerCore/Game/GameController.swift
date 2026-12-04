@@ -119,6 +119,19 @@ public final class GameController {
         !isGameOver && board.position.sideToMove == playerColor
     }
 
+    /// Legal moves for the side to move in `from+to` notation (e.g. `e2e4`).
+    public var legalMovesUCI: [String] {
+        guard !isGameOver else { return [] }
+        let side = board.position.sideToMove
+        var moves: [String] = []
+        for piece in board.position.pieces where piece.color == side {
+            for dest in board.legalMoves(forPieceAt: piece.square) {
+                moves.append("\(piece.square.notation)\(dest.notation)")
+            }
+        }
+        return moves
+    }
+
     public var canUndo: Bool {
         let minimumSnapshots = (playerColor == .black) ? 2 : 1
         return snapshots.count >= minimumSnapshots && !isEngineThinking

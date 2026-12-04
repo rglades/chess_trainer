@@ -47,6 +47,7 @@ struct HintPanelView: View {
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
                                 .background(Color.accentColor.opacity(0.15), in: Capsule())
+                                .accessibilityIdentifier("hintLevelBadge")
 
                             if hint.level == .reveal || hint.wasOverriddenByGuard {
                                 Text("Eval \(hint.engineEvalDisplay)")
