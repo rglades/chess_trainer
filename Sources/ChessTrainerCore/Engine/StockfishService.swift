@@ -51,11 +51,13 @@ public actor StockfishService: ChessEngineProtocol {
 
     // Race-free `go` -> `bestmove` tracking
     private var isSearching = false
+    private var searchWatchdogFired = false
     private var searchBestDepth = 0
     private var searchLatestScore: EngineResponse.Info.Score?
     private var searchLatestPV: [String] = []
     private var completedSearchResult: SearchResult?
     private var searchWaiter: CheckedContinuation<SearchResult, Error>?
+    private var operationGeneration: UInt64 = 0
 
     // Non-reentrant FIFO mutex state
     private var isBusy = false
@@ -172,18 +174,25 @@ public actor StockfishService: ChessEngineProtocol {
                 unconsumedReadyCount += 1
             }
 
-            // If a watchdog sent `.isready` because `ChessKitEngine` split a `bestmove` across
-            // two pipe reads, Stockfish replying `.readyok` proves the search has already finished!
-            if isSearching, let waiter = searchWaiter, let fallbackMove = searchLatestPV.first {
-                let result = SearchResult(
-                    bestUCI: fallbackMove,
-                    depth: searchBestDepth,
-                    score: searchLatestScore,
-                    pv: searchLatestPV
-                )
+            // If this search's watchdog sent `.stop` + `.isready` because `ChessKitEngine` split
+            // a `bestmove` across two pipe reads, Stockfish replying `.readyok` proves the search
+            // has already finished. Only fire when `searchWatchdogFired` is true so a trailing
+            // `.readyok` from a prior handshake can never end an active search early.
+            if isSearching, searchWatchdogFired, let waiter = searchWaiter {
                 isSearching = false
+                searchWatchdogFired = false
                 searchWaiter = nil
-                waiter.resume(returning: result)
+                if let fallbackMove = searchLatestPV.first {
+                    let result = SearchResult(
+                        bestUCI: fallbackMove,
+                        depth: searchBestDepth,
+                        score: searchLatestScore,
+                        pv: searchLatestPV
+                    )
+                    waiter.resume(returning: result)
+                } else {
+                    waiter.resume(throwing: EngineError.noBestMoveReturned)
+                }
             }
 
         case let .info(info):
@@ -228,6 +237,8 @@ public actor StockfishService: ChessEngineProtocol {
 
     private func handleStreamEnded() {
         isSearching = false
+        searchWatchdogFired = false
+        operationGeneration &+= 1
         if let waiter = readyWaiter {
             readyWaiter = nil
             waiter.resume(throwing: EngineError.engineStopped)
@@ -251,15 +262,19 @@ public actor StockfishService: ChessEngineProtocol {
             return
         }
 
-        let engineRef = engine
-        let watchdog = Task {
+        operationGeneration &+= 1
+        let generation = operationGeneration
+        let watchdog = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(800))
                 if Task.isCancelled { break }
-                await engineRef.send(command: .isready)
+                await self?.sendReadyWatchdogIfCurrent(generation: generation)
             }
         }
-        defer { watchdog.cancel() }
+        defer {
+            operationGeneration &+= 1
+            watchdog.cancel()
+        }
 
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             if self.unconsumedReadyCount > 0 {
@@ -269,6 +284,19 @@ public actor StockfishService: ChessEngineProtocol {
                 self.readyWaiter = continuation
             }
         }
+    }
+
+    private func sendReadyWatchdogIfCurrent(generation: UInt64) async {
+        guard !Task.isCancelled, operationGeneration == generation, readyWaiter != nil else { return }
+        await engine.send(command: .isready)
+    }
+
+    private func triggerSearchWatchdogIfCurrent(generation: UInt64) async {
+        guard !Task.isCancelled, operationGeneration == generation, isSearching else { return }
+        searchWatchdogFired = true
+        await engine.send(command: .stop)
+        guard !Task.isCancelled, operationGeneration == generation, isSearching else { return }
+        await engine.send(command: .isready)
     }
 
     // MARK: - Locked UCI Helpers (must only be called inside `withExclusiveAccess`)
@@ -357,7 +385,10 @@ public actor StockfishService: ChessEngineProtocol {
 
         // Arm search state BEFORE `await engine.send(...)` so fast `.info`/`.bestmove` replies
         // arriving during the send suspension are never missed!
+        operationGeneration &+= 1
+        let generation = operationGeneration
         isSearching = true
+        searchWatchdogFired = false
         searchBestDepth = 0
         searchLatestScore = nil
         searchLatestPV = []
@@ -369,14 +400,17 @@ public actor StockfishService: ChessEngineProtocol {
 
         let engineRef = engine
         let watchdogDelayMs = max(moveTimeMs ?? 1200, 400) + 1500
-        let watchdog = Task {
+        let watchdog = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(watchdogDelayMs))
             guard !Task.isCancelled else { return }
             // Force Stockfish to finish & reply `.readyok` in case `EngineMessenger` split `bestmove\n`.
-            await engineRef.send(command: .stop)
-            await engineRef.send(command: .isready)
+            await self?.triggerSearchWatchdogIfCurrent(generation: generation)
         }
-        defer { watchdog.cancel() }
+        defer {
+            operationGeneration &+= 1
+            searchWatchdogFired = false
+            watchdog.cancel()
+        }
 
         let result: SearchResult = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in

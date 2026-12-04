@@ -60,6 +60,12 @@ public enum FeatureExtractor {
             if let executed = nextBoard.move(pieceAt: move.start, to: move.end) {
                 if case .promotion = nextBoard.state, let promoted = move.promotedPiece {
                     _ = nextBoard.completePromotion(of: executed, to: promoted.kind)
+                    let promotedName = promoted.kind.description.lowercased()
+                    if recCaptures != nil, let existing = recSummary {
+                        recSummary = "\(existing), promoting to a \(promotedName)"
+                    } else {
+                        recSummary = "\(sideLabel) pawn moves from \(move.start.notation) to \(move.end.notation) and promotes to a \(promotedName)"
+                    }
                     motifs.append("pawn promotion")
                 }
                 switch nextBoard.state {

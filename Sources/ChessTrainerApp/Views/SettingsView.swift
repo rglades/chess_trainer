@@ -74,6 +74,9 @@ struct SettingsView: View {
         .onChange(of: appearance.colorScheme) { _, newScheme in
             newScheme.applyToWindows()
         }
+        .onDisappear {
+            controller.appearance.colorScheme.applyToWindows()
+        }
         #if os(macOS)
         .frame(minWidth: 500, minHeight: 580)
         #endif
