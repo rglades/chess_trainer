@@ -30,7 +30,8 @@ let package = Package(
             ],
             resources: [
                 .copy("Resources/Openings"),
-                .copy("Resources/NNUE")
+                .copy("Resources/NNUE"),
+                .copy("Resources/Playbook")
             ]
         ),
         .executableTarget(

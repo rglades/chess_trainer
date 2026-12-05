@@ -121,14 +121,24 @@ public final class FoundationModelsHintService: HintExplaining, @unchecked Senda
         let motifs = context.features.tacticalMotifs.isEmpty
             ? "piece activity and central control"
             : context.features.tacticalMotifs.joined(separator: ", ")
+        let topCard = HintPromptBuilder.selectCoachingCards(for: context).first
 
         switch context.level {
         case .nudge:
+            if let topCard {
+                return "Focus on \(motifs)—\(topCard.moveGuidance)"
+            }
             return "Pay close attention to \(motifs) in this position."
         case .idea:
+            if let topCard {
+                return "\(topCard.positionalInsight) \(topCard.moveGuidance) (eval \(evalDisplay))."
+            }
             return "The key priority in this position is improving \(motifs) while keeping your pieces coordinated (\(evalDisplay))."
         case .reveal:
             let pv = context.analysis.principalVariationSAN.prefix(4).joined(separator: " ")
+            if let topCard {
+                return "\(context.analysis.bestMoveSAN) is the best move here (\(evalDisplay)), focusing on \(motifs) with the natural follow-up \(pv). \(topCard.positionalInsight)"
+            }
             return "\(context.analysis.bestMoveSAN) is the best move here (\(evalDisplay)), focusing on \(motifs) with the natural follow-up \(pv)."
         }
     }
