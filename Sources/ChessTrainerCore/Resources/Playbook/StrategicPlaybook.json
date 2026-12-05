@@ -1,0 +1,510 @@
+{
+  "version": 1,
+  "description": "Distilled positional, tactical, opening, and endgame coaching cards adapted from public-domain chess classics (Capablanca, Emanuel Lasker, Edward Lasker, Steinitz, Nimzowitsch) and open-licensed resources (Wikibooks Chess Strategy & Opening Theory, Lichess Open Taxonomy, Chessprogramming Wiki).",
+  "cards": [
+    {
+      "id": "opening_central_occupation",
+      "title": "Classical Central Control",
+      "category": "opening",
+      "priority": 78,
+      "sources": ["Capablanca (Chess Fundamentals)", "Edward Lasker (Chess Strategy)", "Wikibooks Chess Opening Theory"],
+      "positionalInsight": "Controlling the central squares (d4, e4, d5, e5) gives your pieces maximum mobility and restricts your opponent's natural development squares.",
+      "moveGuidance": "Look for a pawn advance that stakes a claim in the center or a minor-piece move that directly contests one of the four central squares without creating early weaknesses."
+    },
+    {
+      "id": "opening_rapid_development",
+      "title": "Rapid Minor-Piece Mobilization",
+      "category": "opening",
+      "priority": 76,
+      "sources": ["Edward Lasker (Chess Strategy)", "Capablanca (Chess Fundamentals)"],
+      "positionalInsight": "Unmoved knights and bishops on the back rank do not participate in the struggle for central control or king safety; every tempo in the opening counts.",
+      "moveGuidance": "Identify your most passive undeveloped minor piece—often knights before bishops—and bring it toward the center in a single move rather than moving an already-developed piece twice."
+    },
+    {
+      "id": "opening_king_castling_urgency",
+      "title": "Timely Castling & Rook Connection",
+      "category": "opening",
+      "priority": 82,
+      "sources": ["Capablanca (Chess Fundamentals)", "Wikibooks Chess Opening Theory"],
+      "positionalInsight": "An uncastled king in the center remains vulnerable to central file openings while also keeping the corner rook trapped out of play.",
+      "moveGuidance": "Check whether you can castle immediately to tuck your king behind a pawn shield and bring a rook toward the central files, or clear the final minor piece blocking castling."
+    },
+    {
+      "id": "opening_punish_delayed_development",
+      "title": "Exploiting a Lead in Development",
+      "category": "opening",
+      "priority": 84,
+      "sources": ["Emanuel Lasker (Lasker's Manual of Chess)", "Steinitz Principles"],
+      "positionalInsight": "A lead in development is a temporary dynamic asset; if the position stays quiet and closed, the lagging side will catch up safely.",
+      "moveGuidance": "Ask how you can open central lines, challenge enemy pawns, or create concrete threats that force your opponent onto the defensive before they finish developing and castling."
+    },
+    {
+      "id": "opening_central_tension",
+      "title": "Managing Central Pawn Tension",
+      "category": "opening",
+      "priority": 74,
+      "sources": ["Wikibooks Chess Opening Theory", "Wikibooks Chess Strategy"],
+      "positionalInsight": "Releasing central pawn tension too early often helps the opponent develop a piece smoothly to the recapture square.",
+      "moveGuidance": "Before trading central pawns, check whether keeping the tension while developing another piece—or pushing past/undermining—leaves your opponent with harder choices."
+    },
+    {
+      "id": "opening_fianchetto_diagonal",
+      "title": "Fianchetto & Long-Diagonal Pressure",
+      "category": "opening",
+      "priority": 72,
+      "sources": ["Nimzowitsch (My System)", "Wikibooks Chess Opening Theory"],
+      "positionalInsight": "A fianchettoed bishop exerts long-range pressure straight through the center toward the opposing wing, especially when central pawns stay flexible.",
+      "moveGuidance": "Look to complete or support the fianchetto bishop's long diagonal, avoid blocking its sightline with your own pawns, and contest the central squares of its color."
+    },
+    {
+      "id": "knight_outpost",
+      "title": "Establishing a Knight Outpost",
+      "category": "minor_pieces",
+      "priority": 86,
+      "sources": ["Nimzowitsch (My System)", "Lichess Open Taxonomy (outpost)", "Chessprogramming Wiki"],
+      "positionalInsight": "A short-range knight becomes extraordinarily effective when anchored on a central fourth-, fifth-, or sixth-rank square that no enemy pawn can ever chase away.",
+      "moveGuidance": "Scan the central and advanced files for 'holes' immune to enemy pawn attacks—especially squares backed by your own pawn—and route a knight toward that anchor."
+    },
+    {
+      "id": "enemy_outpost_challenge",
+      "title": "Challenging an Opponent's Outpost",
+      "category": "minor_pieces",
+      "priority": 83,
+      "sources": ["Nimzowitsch (My System)", "Wikibooks Chess Strategy"],
+      "positionalInsight": "An unchallenged enemy piece planted on a secure central outpost radiates pressure into your camp and ties down multiple defenders.",
+      "moveGuidance": "Look for a way to trade off the entrenched outpost piece with one of your own minor pieces, undermine the pawn supporting it, or neutralize its targets."
+    },
+    {
+      "id": "bishop_pair_advantage",
+      "title": "Unleashing the Two Bishops",
+      "category": "minor_pieces",
+      "priority": 80,
+      "sources": ["Steinitz Principles", "Emanuel Lasker (Lasker's Manual of Chess)", "Chessprogramming Wiki"],
+      "positionalInsight": "Working together, two bishops cover both square colors at long range and grow stronger as pawns leave the board.",
+      "moveGuidance": "Favor pawn breaks that open diagonals across both wings, avoid trading one of your bishops for an enemy knight without concrete gain, and use pawns to restrict enemy knights."
+    },
+    {
+      "id": "knight_vs_bishop_closed",
+      "title": "Knights Excel in Closed Structures",
+      "category": "minor_pieces",
+      "priority": 79,
+      "sources": ["Capablanca (Chess Fundamentals)", "Nimzowitsch (My System)"],
+      "positionalInsight": "Locked central pawn chains blunt long-range bishops while giving knights stable hopping points over the fixed barrier.",
+      "moveGuidance": "Keep the pawn structure closed where it hems in the enemy bishop, and maneuver your knight in two- or three-move arcs toward weak fixed squares."
+    },
+    {
+      "id": "bad_bishop_rehabilitation",
+      "title": "Activating or Trading a Hemmed-In Bishop",
+      "category": "minor_pieces",
+      "priority": 81,
+      "sources": ["Capablanca (Chess Fundamentals)", "Wikibooks Chess Strategy"],
+      "positionalInsight": "When too many of your own central pawns sit on the same color as your bishop, that bishop is reduced to guarding pawns rather than creating threats.",
+      "moveGuidance": "Look for one of three remedies: place your pawns on the opposite color, reroute the bishop outside your pawn chain, or exchange it for an active enemy minor piece."
+    },
+    {
+      "id": "opposite_colored_bishops",
+      "title": "Opposite-Colored Bishops Dynamics",
+      "category": "minor_pieces",
+      "priority": 77,
+      "sources": ["Capablanca (Chess Fundamentals)", "Emanuel Lasker (Lasker's Manual of Chess)"],
+      "positionalInsight": "With heavy pieces still on the board, opposite-colored bishops favor the attacker because the defending bishop cannot contest targets on the attacker's color; in pure bishop endgames, blockades on one color often hold.",
+      "moveGuidance": "In the middlegame, coordinate your queen or rooks with your bishop against unopposed squares near the enemy king; in simplified endgames, establish an unbreakable blockade on your bishop's color."
+    },
+    {
+      "id": "improving_worst_placed_piece",
+      "title": "Improving Your Least Active Piece",
+      "category": "minor_pieces",
+      "priority": 75,
+      "sources": ["Capablanca (Chess Fundamentals)", "Nimzowitsch (My System)"],
+      "positionalInsight": "In balanced positions without immediate tactics, overall army harmony is limited by whichever piece currently sits idle on the rim or behind its own pawns.",
+      "moveGuidance": "Ask yourself: 'Which of my pieces is doing the least right now, and which ideal square would make it useful?' Then take the first quiet step on that route."
+    },
+    {
+      "id": "rook_open_file",
+      "title": "Seizing & Contesting Open Files",
+      "category": "rooks_and_files",
+      "priority": 85,
+      "sources": ["Nimzowitsch (My System)", "Capablanca (Chess Fundamentals)"],
+      "positionalInsight": "Pawnless files are highways into the enemy position; surrendering the sole open file lets the opponent penetrate into your seventh and eighth ranks.",
+      "moveGuidance": "Bring a rook to an open file—either to claim it first or to contest an enemy rook already standing there—with an eye toward entry squares deep in enemy territory."
+    },
+    {
+      "id": "rook_semi_open_file",
+      "title": "Pressure Down Half-Open Files",
+      "category": "rooks_and_files",
+      "priority": 79,
+      "sources": ["Nimzowitsch (My System)", "Wikibooks Chess Strategy"],
+      "positionalInsight": "A file devoid of your own pawns but holding an enemy pawn gives your rooks a stable, immobile target to tie down enemy defenders.",
+      "moveGuidance": "Place a rook on your half-open file to x-ray or attack the opposing pawn, then look to combine file pressure with minor-piece attacks or a timely pawn break."
+    },
+    {
+      "id": "rooks_doubled_battery",
+      "title": "Doubling Major Pieces on Open Lines",
+      "category": "rooks_and_files",
+      "priority": 83,
+      "sources": ["Nimzowitsch (My System)", "Lichess Open Taxonomy"],
+      "positionalInsight": "A single rook can often be neutralized one-for-one, whereas stacking two rooks (or rooks and queen) on the same file multiplies control over entry squares.",
+      "moveGuidance": "Once one major piece holds an open or half-open file, check whether lifting the front rook forward allows the second rook or queen to swing behind it."
+    },
+    {
+      "id": "rook_seventh_rank",
+      "title": "Rook Infiltration on the Seventh Rank",
+      "category": "rooks_and_files",
+      "priority": 88,
+      "sources": ["Nimzowitsch (My System)", "Capablanca (Chess Fundamentals)"],
+      "positionalInsight": "A rook reaching the opponent's second rank (White's 7th, Black's 2nd) attacks unmoved base pawns from the side while confining the enemy king to the back rank.",
+      "moveGuidance": "Look for an unguarded entry square down an open file onto the seventh/second rank—and if one rook is already there, look to bring a second piece to join it."
+    },
+    {
+      "id": "rook_centralization_and_lift",
+      "title": "Activating Idle Rooks & Rook Lifts",
+      "category": "rooks_and_files",
+      "priority": 74,
+      "sources": ["Edward Lasker (Chess Strategy)", "Wikibooks Chess Strategy"],
+      "positionalInsight": "Rooks tucked in the corners are high-value bystanders until they align with central files, likely pawn breaks, or third/fourth-rank lateral lanes.",
+      "moveGuidance": "Even if no file is fully open yet, slide an idle rook behind the file most likely to open next—or lift it up to the third/fourth rank to swing laterally toward the action."
+    },
+    {
+      "id": "queen_and_bishop_battery",
+      "title": "Long-Diagonal Queen & Bishop Battery",
+      "category": "rooks_and_files",
+      "priority": 82,
+      "sources": ["Lichess Open Taxonomy", "Wikibooks Chess Strategy"],
+      "positionalInsight": "Aligning a queen and bishop along the same open diagonal creates concentrated pressure on sensitive squares near the enemy king that pawns alone struggle to parry.",
+      "moveGuidance": "Check whether aligning your queen and bishop on a clear diagonal forces concessions in the enemy pawn shield or pins a key defender."
+    },
+    {
+      "id": "isolated_queens_pawn_play",
+      "title": "Playing With an Isolated Central Pawn",
+      "category": "pawn_structure",
+      "priority": 81,
+      "sources": ["Nimzowitsch (My System)", "Wikibooks Chess Strategy"],
+      "positionalInsight": "An isolated central pawn lacks neighboring pawn support for the endgame, but in return grants extra central space, open adjacent files, and strong knight outposts.",
+      "moveGuidance": "Play actively rather than passively: avoid unnecessary piece trades, use the open files beside the isolated pawn for your rooks, and watch for a timely central advance to shed the weakness."
+    },
+    {
+      "id": "playing_against_isolated_pawn",
+      "title": "Blockading & Pressuring an Isolated Pawn",
+      "category": "pawn_structure",
+      "priority": 82,
+      "sources": ["Nimzowitsch (My System)", "Capablanca (Chess Fundamentals)"],
+      "positionalInsight": "The square directly in front of an enemy isolated pawn cannot be attacked by adjacent enemy pawns, making it an ideal blockade post before besieging the pawn itself.",
+      "moveGuidance": "First, plant a minor piece—ideally a knight—directly in front of the isolated pawn to freeze its advance; second, trade off active enemy attackers and pile major pieces onto the fixed pawn."
+    },
+    {
+      "id": "passed_pawn_advance",
+      "title": "Advancing & Supporting a Passed Pawn",
+      "category": "pawn_structure",
+      "priority": 87,
+      "sources": ["Nimzowitsch (My System)", "Capablanca (Chess Fundamentals)"],
+      "positionalInsight": "A passed pawn faces no opposing pawns ahead on its file or adjacent files; every square it advances increases its pull on enemy defenders.",
+      "moveGuidance": "Check whether your passed pawn can safely step forward—or whether clearing or supporting the square directly ahead of it forces the opponent into passive defense."
+    },
+    {
+      "id": "blockading_enemy_passer",
+      "title": "Restraining & Blockading an Enemy Passed Pawn",
+      "category": "pawn_structure",
+      "priority": 86,
+      "sources": ["Nimzowitsch (My System)", "Emanuel Lasker (Lasker's Manual of Chess)"],
+      "positionalInsight": "Left unchecked, an enemy passed pawn ties down your major pieces on the back rank; halting it early with a nimble blockader keeps your heavy pieces active.",
+      "moveGuidance": "Prioritize occupying or firmly controlling the square directly in front of the opponent's passed pawn—preferably with a knight or king—before the pawn reaches your third or second rank."
+    },
+    {
+      "id": "doubled_pawns_compensation",
+      "title": "Doubled Pawns & Adjacent File Play",
+      "category": "pawn_structure",
+      "priority": 74,
+      "sources": ["Steinitz Principles", "Emanuel Lasker (Lasker's Manual of Chess)"],
+      "positionalInsight": "Doubled pawns are less mobile and harder to defend in endgames, yet they always create an extra open or half-open file right beside them and guard extra central squares.",
+      "moveGuidance": "If you hold doubled pawns, activate rooks down the newly opened adjacent file or look for a pawn exchange that undoubles them; if your opponent has them, fix the front pawn so both stay immobile."
+    },
+    {
+      "id": "backward_pawn_and_hole",
+      "title": "Targeting Backward Pawns & Weak Holes",
+      "category": "pawn_structure",
+      "priority": 81,
+      "sources": ["Nimzowitsch (My System)", "Chessprogramming Wiki"],
+      "positionalInsight": "A backward pawn sitting on a half-open file behind its neighbors creates twin problems: a vulnerable base pawn and a weak square directly in front of it.",
+      "moveGuidance": "Fix the backward pawn in place by controlling the square ahead of it, occupy that square with a piece so enemy rooks are blocked, then switch between square control and direct pressure on the pawn."
+    },
+    {
+      "id": "pawn_chain_base_attack",
+      "title": "Undermining the Base of a Pawn Chain",
+      "category": "pawn_structure",
+      "priority": 80,
+      "sources": ["Nimzowitsch (My System)", "Wikibooks Chess Strategy"],
+      "positionalInsight": "A diagonal pawn chain is only as sturdy as its rearmost base pawn—the only link in the chain not defended by another pawn.",
+      "moveGuidance": "Identify the base of your opponent's pawn chain and prepare a pawn lever (pawn break) against it so the head of their chain loses support or allows your pieces open files."
+    },
+    {
+      "id": "minority_and_flank_pawn_breaks",
+      "title": "Pawn Breaks & Minority Attacks",
+      "category": "pawn_structure",
+      "priority": 76,
+      "sources": ["Capablanca (Chess Fundamentals)", "Wikibooks Chess Strategy"],
+      "positionalInsight": "When piece maneuvers alone cannot break through a solid defensive wall, well-timed pawn advances pry open files and leave behind isolated or backward enemy pawns.",
+      "moveGuidance": "Look for a supported pawn advance on the wing where your rooks are poised—advancing fewer pawns against a wider enemy pawn shield can fracture their structure into lasting targets."
+    },
+    {
+      "id": "weak_color_complex",
+      "title": "Exploiting Weak Color Complexes",
+      "category": "pawn_structure",
+      "priority": 78,
+      "sources": ["Nimzowitsch (My System)", "Steinitz Principles"],
+      "positionalInsight": "Once pawns advance or a fianchetto bishop is traded away, the squares of one color can lose all pawn protection, letting enemy pieces infiltrate unhindered.",
+      "moveGuidance": "Notice whether clusters of your opponent's pawns sit on a single color; infiltrate through the opposite-colored diagonals and squares, especially if their matching-color bishop is gone."
+    },
+    {
+      "id": "space_advantage_squeeze",
+      "title": "Converting a Space Advantage",
+      "category": "space_and_center",
+      "priority": 78,
+      "sources": ["Emanuel Lasker (Lasker's Manual of Chess)", "Capablanca (Chess Fundamentals)"],
+      "positionalInsight": "More advanced central and flank pawns give your pieces broader lateral room to switch wings faster than a cramped opponent can untangle.",
+      "moveGuidance": "Keep pieces on the board so your opponent remains crowded, restrict their freeing pawn breaks, and probe one wing before swinging forces quickly to a second front."
+    },
+    {
+      "id": "cramped_position_relief",
+      "title": "Unwinding a Cramped Position",
+      "category": "space_and_center",
+      "priority": 79,
+      "sources": ["Capablanca (Chess Fundamentals)", "Nimzowitsch (My System)"],
+      "positionalInsight": "When short on space, pieces trip over one another; trading one or two pairs of minor pieces immediately eases congestion for your remaining forces.",
+      "moveGuidance": "Seek clean minor-piece exchanges or a carefully prepared pawn break that challenges your opponent's advanced wedge without exposing your king."
+    },
+    {
+      "id": "overprotection_of_strongpoint",
+      "title": "Overprotecting Central Strongpoints",
+      "category": "space_and_center",
+      "priority": 73,
+      "sources": ["Nimzowitsch (My System)"],
+      "positionalInsight": "Pieces gathered in extra defense of your most important central pawn or outpost naturally stand centralized and ready to spring outward the moment the structure changes.",
+      "moveGuidance": "Reinforce your key central wedge or outpost with rooks and minor pieces so your frontline stays rock-solid while freeing other defenders for active tasks."
+    },
+    {
+      "id": "seizing_the_initiative",
+      "title": "Directing the Initiative with Tempo",
+      "category": "space_and_center",
+      "priority": 83,
+      "sources": ["Emanuel Lasker (Lasker's Manual of Chess)", "Steinitz Principles"],
+      "positionalInsight": "Holding the initiative means dictating the flow of play through purposeful threats so the opponent must react rather than carry out their own plan.",
+      "moveGuidance": "Compare quiet improving moves against moves that develop or centralize a piece *with tempo*—threatening an undefended pawn, misplaced queen, or critical square."
+    },
+    {
+      "id": "principle_of_two_weaknesses",
+      "title": "Creating a Second Front (Two Weaknesses)",
+      "category": "space_and_center",
+      "priority": 77,
+      "sources": ["Emanuel Lasker (Lasker's Manual of Chess)", "Capablanca (Chess Fundamentals)", "Wikibooks Chess Strategy"],
+      "positionalInsight": "Defenders can usually hold a single static weakness, but long-range pieces outmaneuver passive defenders when targets exist on both sides of the board.",
+      "moveGuidance": "Once you have tied down enemy pieces to defending one target, look to create pawn tension or an entry point on the opposite wing to overload their coordination."
+    },
+    {
+      "id": "uncastled_king_central_open",
+      "title": "Opening Lines Against an Uncastled King",
+      "category": "king_safety_and_attack",
+      "priority": 89,
+      "sources": ["Edward Lasker (Chess Strategy)", "Steinitz Principles"],
+      "positionalInsight": "When the enemy king lingers on the central files while yours is safe, keeping central files closed lets them escape to safety.",
+      "moveGuidance": "Prioritize pawn breaks, central captures, or file-opening moves on the d- and e-files to expose the uncastled king before it can castle."
+    },
+    {
+      "id": "weakened_castled_shield",
+      "title": "Targeting a Compromised King Shield",
+      "category": "king_safety_and_attack",
+      "priority": 86,
+      "sources": ["Emanuel Lasker (Lasker's Manual of Chess)", "Lichess Open Taxonomy (kingsideAttack)"],
+      "positionalInsight": "Missing or pushed pawns in front of a castled king leave permanent 'hooks' for pawn levers and unguarded dark or light squares around the monarch.",
+      "moveGuidance": "Aim bishops, knights, or a flank pawn lever directly at the squares left unguarded by the opponent's weakened pawn shield."
+    },
+    {
+      "id": "opposite_side_castling_storm",
+      "title": "Opposite-Side Castling & Mutual Attacks",
+      "category": "king_safety_and_attack",
+      "priority": 85,
+      "sources": ["Wikibooks Chess Strategy", "Emanuel Lasker (Lasker's Manual of Chess)"],
+      "positionalInsight": "When kings castle on opposite wings, advancing your pawns against the enemy king no longer exposes your own king—turning speed of line-opening into the primary factor.",
+      "moveGuidance": "Look to pry open files on the enemy king's wing with pawn levers supported by rooks behind them, while keeping central counter-breaks firmly watched."
+    },
+    {
+      "id": "eliminating_key_king_defender",
+      "title": "Trading Off the Key King Defender",
+      "category": "king_safety_and_attack",
+      "priority": 84,
+      "sources": ["Capablanca (Chess Fundamentals)", "Lichess Open Taxonomy"],
+      "positionalInsight": "A single well-posted knight (such as on f6/f3) or fianchetto bishop often holds an entire castled fortress together.",
+      "moveGuidance": "Identify which enemy minor piece covers the critical squares near their king, and look for a move that challenges, pins, or exchanges that defender."
+    },
+    {
+      "id": "attacking_piece_ratio",
+      "title": "Concentrating Force in the King Zone",
+      "category": "king_safety_and_attack",
+      "priority": 87,
+      "sources": ["Steinitz Principles", "Emanuel Lasker (Lasker's Manual of Chess)"],
+      "positionalInsight": "Attacks succeed not from lone one-piece checks, but when your attacking pieces in the king's sector outnumber the opponent's local defenders.",
+      "moveGuidance": "Before launching a direct check or sacrifice, ask whether bringing one more reserve piece (such as a rook lift or knight jump) into the attack makes the pressure irresistible."
+    },
+    {
+      "id": "sheltering_own_exposed_king",
+      "title": "Consolidating an Exposed King",
+      "category": "king_safety_and_attack",
+      "priority": 90,
+      "sources": ["Steinitz Defensive Principles", "Emanuel Lasker (Lasker's Manual of Chess)"],
+      "positionalInsight": "When enemy pieces converge on your king, ignoring king safety to hunt distant pawns invites tactical disaster; Steinitz taught that accurate, economical defense refutes premature attacks.",
+      "moveGuidance": "Prioritize trading off the opponent's strongest attacking piece, blocking open lines toward your king with a sturdy minor piece, or stepping your king away from x-rays and checks."
+    },
+    {
+      "id": "prophylaxis_and_restraint",
+      "title": "Prophylaxis: Preventing the Opponent's Idea",
+      "category": "defense_and_prophylaxis",
+      "priority": 76,
+      "sources": ["Nimzowitsch (My System)"],
+      "positionalInsight": "Strong positional play balances your own plans with timely prevention—stopping the opponent's best freeing move or threat before it happens.",
+      "moveGuidance": "Pause and ask: 'If it were my opponent's turn right now, what move would they love to play?' Look for an improving move of your own that also takes that option away."
+    },
+    {
+      "id": "simplifying_when_ahead",
+      "title": "Simplifying Pieces When Ahead in Material",
+      "category": "defense_and_prophylaxis",
+      "priority": 82,
+      "sources": ["Capablanca (Chess Fundamentals)"],
+      "positionalInsight": "An extra piece or rook grows proportionally more decisive as equal pairs of pieces leave the board, whereas trading away all your pawns risks a drawn endgame.",
+      "moveGuidance": "When holding a clear material edge, look for active piece exchanges—especially trading off the opponent's queen or most active attackers—while keeping healthy pawns on the board."
+    },
+    {
+      "id": "avoiding_trades_when_behind",
+      "title": "Preserving Pieces & Counterplay When Behind",
+      "category": "defense_and_prophylaxis",
+      "priority": 83,
+      "sources": ["Emanuel Lasker (Lasker's Manual of Chess)"],
+      "positionalInsight": "When trailing in material, passive piece trades simplify your opponent's conversion; keeping pieces alive preserves tactical complexity, perpetual-check themes, and counter-threats.",
+      "moveGuidance": "Avoid routine piece swaps unless they win back material or build a fortress; instead, keep queens and minor pieces active and target any looseness around the opponent's king or pawns."
+    },
+    {
+      "id": "practical_defense_under_pressure",
+      "title": "Resilient Defense in Difficult Positions",
+      "category": "defense_and_prophylaxis",
+      "priority": 84,
+      "sources": ["Emanuel Lasker (Lasker's Manual of Chess)", "Steinitz Defensive Principles"],
+      "positionalInsight": "Even objectively worse positions require the opponent to prove their edge; Lasker emphasized making zero unforced concessions beyond what the position strictly demands.",
+      "moveGuidance": "Look for the move that poses the maximum practical resistance: coordinate loose pieces so nothing hangs, eliminate immediate forcing threats, and stay alert for active counterplay."
+    },
+    {
+      "id": "tactical_undefended_loose_pieces",
+      "title": "Targeting Loose & Undefended Pieces",
+      "category": "tactics",
+      "priority": 93,
+      "sources": ["Capablanca (Chess Fundamentals)", "Lichess Open Taxonomy (hangingPiece)"],
+      "positionalInsight": "Undefended or under-defended enemy pieces are tactical magnets that enable double attacks, forks, and direct captures.",
+      "moveGuidance": "Scan all enemy pieces that lack pawn or piece protection—or are attacked by a piece of lower value—and check for a direct capture, check-and-pickup, or double attack."
+    },
+    {
+      "id": "tactical_defend_own_hanging_piece",
+      "title": "Securing Your Own Loose Pieces",
+      "category": "tactics",
+      "priority": 94,
+      "sources": ["Emanuel Lasker (Lasker's Manual of Chess)", "Lichess Open Taxonomy"],
+      "positionalInsight": "Leaving one of your own pieces undefended or attacked by a lesser enemy piece invites immediate material loss or tactical combinations against you.",
+      "moveGuidance": "Address your threatened piece first—by moving it to an active safe square, defending it, interposing with tempo, or answering with an equal-or-stronger counter-threat."
+    },
+    {
+      "id": "tactical_absolute_or_relative_pin",
+      "title": "Piling Up on Pinned Pieces",
+      "category": "tactics",
+      "priority": 91,
+      "sources": ["Nimzowitsch (My System)", "Lichess Open Taxonomy (pin)"],
+      "positionalInsight": "A pinned piece loses its power to move (and often cannot reliably defend other squares); capturing it immediately often relieves the opponent's headache too soon.",
+      "moveGuidance": "Instead of trading off a pinned enemy piece right away, check whether you can add another attacker—especially a pawn—or exploit a square the pinned piece only pretends to guard."
+    },
+    {
+      "id": "tactical_breaking_enemy_pin",
+      "title": "Neutralizing & Breaking an Enemy Pin",
+      "category": "tactics",
+      "priority": 88,
+      "sources": ["Wikibooks Chess Strategy", "Lichess Open Taxonomy"],
+      "positionalInsight": "Remaining passively in an absolute or high-value relative pin lets the opponent pile on fresh attackers at leisure.",
+      "moveGuidance": "Look to step the royal or high-value target off the pin line, interpose a defended piece, challenge the pinning bishop/rook with a pawn kick, or unpin with check."
+    },
+    {
+      "id": "tactical_fork_double_attack",
+      "title": "Forks & Simultaneous Double Attacks",
+      "category": "tactics",
+      "priority": 95,
+      "sources": ["Edward Lasker (Chess Strategy)", "Lichess Open Taxonomy (fork)"],
+      "positionalInsight": "Attacking two valuable or undefended targets simultaneously forces a concession because the opponent can usually parry only one threat per turn.",
+      "moveGuidance": "Notice geometric alignments—especially two enemy pieces on the same color for a knight fork, or unguarded pieces aligned with the enemy king for a queen, bishop, or pawn fork."
+    },
+    {
+      "id": "tactical_discovered_attack_and_xray",
+      "title": "Discovered Attacks & Line Clearance",
+      "category": "tactics",
+      "priority": 92,
+      "sources": ["Lichess Open Taxonomy (discoveredAttack, clearance)", "Edward Lasker (Chess Strategy)"],
+      "positionalInsight": "When one of your pieces stands on a file, rank, or diagonal between your own long-range piece and an enemy king or queen, moving the front piece unleashes two threats at once.",
+      "moveGuidance": "Check where your rooks, bishops, and queen x-ray through the board; if a friendly piece blocks that line, look for the most damaging check or threat that front piece can make as it steps aside."
+    },
+    {
+      "id": "tactical_back_rank_weakness",
+      "title": "Back-Rank Vulnerability & Luft",
+      "category": "tactics",
+      "priority": 92,
+      "sources": ["Capablanca (Chess Fundamentals)", "Lichess Open Taxonomy (backRankMate)"],
+      "positionalInsight": "A king hemmed onto its first rank by an unbroken wall of three pawns is vulnerable to sudden back-rank checks whenever heavy pieces control an open file.",
+      "moveGuidance": "If your opponent's back rank is weak, look for tactics that deflect their back-rank rook or penetrate to the eighth rank; if *your* back rank is trapped, consider creating a timely flight square ('luft') or keeping a rook on guard."
+    },
+    {
+      "id": "tactical_overloaded_defender",
+      "title": "Deflection & Overloaded Defenders",
+      "category": "tactics",
+      "priority": 89,
+      "sources": ["Lichess Open Taxonomy (deflection, overloading)", "Wikibooks Chess Strategy"],
+      "positionalInsight": "A single enemy piece tasked with guarding two critical squares or pieces at once cannot fulfill both duties if forced to recapture.",
+      "moveGuidance": "Spot enemy defenders doing double duty, then test moves that attack or exchange on one guarded point so the second point falls undefended."
+    },
+    {
+      "id": "endgame_king_activation",
+      "title": "Activating the King in the Endgame",
+      "category": "endgame",
+      "priority": 88,
+      "sources": ["Capablanca (Chess Fundamentals)", "Emanuel Lasker (Lasker's Manual of Chess)"],
+      "positionalInsight": "Once queens and most heavy attackers are off the board, the king transforms from a sheltered target into an active fighting piece worth roughly four pawns in combat power.",
+      "moveGuidance": "March your king briskly toward the center and the main theater of pawns rather than leaving it tucked in the castled corner."
+    },
+    {
+      "id": "endgame_rooks_behind_passed_pawns",
+      "title": "Tarrasch's Rule: Rooks Behind Passed Pawns",
+      "category": "endgame",
+      "priority": 89,
+      "sources": ["Capablanca (Chess Fundamentals)", "Chessprogramming Wiki (Tarrasch Rule)"],
+      "positionalInsight": "A rook placed *behind* a passed pawn—yours or your opponent's—gains scope every time the pawn advances, whereas a rook in front gets squeezed into passivity.",
+      "moveGuidance": "Maneuver your rook behind the most advanced passed pawn on the board so it propels your own passer forward or restrains the opponent's passer from the rear."
+    },
+    {
+      "id": "endgame_outside_passed_pawn",
+      "title": "Creating & Using an Outside Passed Pawn",
+      "category": "endgame",
+      "priority": 87,
+      "sources": ["Capablanca (Chess Fundamentals)"],
+      "positionalInsight": "A passed pawn far toward the edge of the board acts as a decoy: the enemy king must wander away to stop it while your own king harvests the remaining pawns on the other wing.",
+      "moveGuidance": "Advance your outside passed pawn far enough to draw the enemy king or rook away, then time the moment to pivot your own king toward the main pawn cluster."
+    },
+    {
+      "id": "endgame_opposition_and_key_squares",
+      "title": "King Opposition, Outflanking & Key Squares",
+      "category": "endgame",
+      "priority": 90,
+      "sources": ["Capablanca (Chess Fundamentals)", "Lichess Open Taxonomy (zugzwang)"],
+      "positionalInsight": "In pawn endgames, leading with the king *ahead* of your pawn to seize key squares and direct opposition determines whether a pawn promotes or gets blockaded.",
+      "moveGuidance": "Before pushing a pawn in a pure pawn ending, check whether stepping your king forward—taking direct or distant opposition—secures the key squares ahead of the pawn first."
+    },
+    {
+      "id": "endgame_cutting_off_enemy_king",
+      "title": "Cutting Off the Enemy King",
+      "category": "endgame",
+      "priority": 86,
+      "sources": ["Capablanca (Chess Fundamentals)", "Wikibooks Chess Strategy"],
+      "positionalInsight": "In rook endgames, confining the opposing king behind a file or rank barrier prevents it from approaching your passed pawn or defending its own weaknesses.",
+      "moveGuidance": "Check whether a simple rook move along an empty file or rank erects an invisible wall keeping the enemy king one or two files away from the action."
+    }
+  ]
+}

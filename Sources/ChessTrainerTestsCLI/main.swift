@@ -445,6 +445,36 @@ struct TestRunner {
             try expect(rejectedFileScheme, "Expected rejection of file:// scheme")
         }
 
+        // 8. StrategicPlaybook & Imbalance Detection
+        await run("StrategicPlaybook.bundledCardsAndImbalanceMatching") {
+            let playbook = StrategicPlaybook.shared
+            try expect(playbook.cards.count >= 50, "Expected >=50 coaching cards, got \(playbook.cards.count)")
+            try expectEqual(Set(playbook.cards.map(\.id)).count, playbook.cards.count, "Duplicate card IDs")
+
+            let outpostFen = "2r3k1/pp3ppp/3p4/8/4P3/2N5/PP3PPP/2R3K1 w - - 0 1"
+            let outpostPos = Position(fen: outpostFen)!
+            let outpostFeat = FeatureExtractor.extract(position: outpostPos, recommendedMoveSAN: "Nd5")
+            try expect(outpostFeat.imbalances.openFiles.contains("c"), "Expected open c-file")
+            try expect(outpostFeat.imbalances.whiteAvailableOutpostSquares.contains("d5"), "Expected d5 outpost square")
+            try expect(outpostFeat.matchedPlaybookCardIDs.contains("knight_outpost"), "Expected knight_outpost card")
+            try expect(outpostFeat.matchedPlaybookCardIDs.contains("rook_open_file"), "Expected rook_open_file card")
+
+            let analysis = EngineAnalysis(
+                fen: outpostFen,
+                bestMoveUCI: "c3d5",
+                bestMoveSAN: "Nd5",
+                evaluation: .centipawns(60),
+                principalVariationUCI: ["c3d5"],
+                principalVariationSAN: ["Nd5"],
+                depth: 12
+            )
+            let ideaPrompt = HintPromptBuilder.buildPrompt(
+                for: GroundedHintContext(analysis: analysis, features: outpostFeat, sideToMove: .white, level: .idea)
+            )
+            try expect(ideaPrompt.contains("Strategic Coaching Principles"), "Expected Coaching Principles in prompt")
+            try expect(ideaPrompt.contains("Establishing a Knight Outpost"), "Expected outpost card in prompt")
+        }
+
         logLine("\nSummary: \(passed) passed, \(failed) failed")
         if failed > 0 {
             exit(1)
