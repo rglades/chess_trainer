@@ -18,7 +18,7 @@
       "priority": 76,
       "sources": ["Edward Lasker (Chess Strategy)", "Capablanca (Chess Fundamentals)"],
       "positionalInsight": "Unmoved knights and bishops on the back rank do not participate in the struggle for central control or king safety; every tempo in the opening counts.",
-      "moveGuidance": "Identify your most passive undeveloped minor piece—often knights before bishops—and bring it toward the center in a single move rather than moving an already-developed piece twice."
+      "moveGuidance": "Identify an unmoved minor piece on your back rank—such as a knight or bishop—and bring it toward the center or an active diagonal in a single move rather than moving an already-developed piece twice."
     },
     {
       "id": "opening_king_castling_urgency",

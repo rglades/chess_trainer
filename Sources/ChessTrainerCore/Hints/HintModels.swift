@@ -72,16 +72,19 @@ public struct GroundedHintContext: Sendable {
     public let features: PositionFeatures
     public let sideToMove: Piece.Color
     public let level: HintLevel
+    public let priorHints: [GraduatedHint]
 
     public init(
         analysis: EngineAnalysis,
         features: PositionFeatures,
         sideToMove: Piece.Color,
-        level: HintLevel
+        level: HintLevel,
+        priorHints: [GraduatedHint] = []
     ) {
         self.analysis = analysis
         self.features = features
         self.sideToMove = sideToMove
         self.level = level
+        self.priorHints = priorHints
     }
 }

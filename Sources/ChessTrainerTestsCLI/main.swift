@@ -263,6 +263,29 @@ struct TestRunner {
                 try expect(!l3.text.lowercased().contains("great choice"), "L3 should not praise unplayed move")
                 try expect(!l3.text.lowercased().contains("student"), "L3 should not call player 'student'")
             }
+
+            // Audit progressive L1 -> L2 -> L3 cohesion & truthfulness on 1. d4 d5 2. c3 e6 (Bf4)
+            let qpFen = "rnbqkbnr/ppp2ppp/4p3/3p4/3P4/2P5/PP2PPPP/RNBQKBNR w KQkq - 0 3"
+            let qpPos = Position(fen: qpFen)!
+            let qpOpening = OpeningBook.shared.lookup(sanMoves: ["d4", "d5", "c3", "e6"])
+            let qpAnalysis = try await service.analyze(fen: qpFen, depth: 10, moveTimeMs: 350)
+            let qpFeatures = FeatureExtractor.extract(position: qpPos, recommendedMoveSAN: qpAnalysis.bestMoveSAN, opening: qpOpening)
+
+            let qpCtx1 = GroundedHintContext(analysis: qpAnalysis, features: qpFeatures, sideToMove: .white, level: .nudge, priorHints: [])
+            let qpL1 = try await hintService.generateHint(context: qpCtx1)
+            let qpCtx2 = GroundedHintContext(analysis: qpAnalysis, features: qpFeatures, sideToMove: .white, level: .idea, priorHints: [qpL1])
+            let qpL2 = try await hintService.generateHint(context: qpCtx2)
+            let qpCtx3 = GroundedHintContext(analysis: qpAnalysis, features: qpFeatures, sideToMove: .white, level: .reveal, priorHints: [qpL1, qpL2])
+            let qpL3 = try await hintService.generateHint(context: qpCtx3)
+
+            logLine("  [Queen's Pawn (1. d4 d5 2. c3 e6) | best=\(qpAnalysis.bestMoveSAN) eval=\(qpAnalysis.evaluation.displayString)]")
+            logLine("    L1 (guard=\(qpL1.wasOverriddenByGuard)): \(qpL1.text)")
+            logLine("    L2 (guard=\(qpL2.wasOverriddenByGuard)): \(qpL2.text)")
+            logLine("    L3 (guard=\(qpL3.wasOverriddenByGuard)): \(qpL3.text)")
+            try expect(EvaluationConflictGuard.auditFactualAccuracy(explanation: qpL1.text, context: qpCtx1).isEmpty, "QP L1 must be factually accurate")
+            try expect(EvaluationConflictGuard.auditFactualAccuracy(explanation: qpL2.text, context: qpCtx2).isEmpty, "QP L2 must be factually accurate")
+            try expect(EvaluationConflictGuard.auditFactualAccuracy(explanation: qpL3.text, context: qpCtx3).isEmpty, "QP L3 must be factually accurate")
+            try expect(EvaluationConflictGuard.auditCohesion(explanation: qpL3.text, context: qpCtx3).isEmpty, "QP L3 must pass cohesion audit")
         }
 
         // 5. StockfishService (Live Engine)

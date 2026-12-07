@@ -120,6 +120,11 @@ struct HintPanelView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("hintTextLabel")
+                .accessibilityValue(
+                    ProcessInfo.processInfo.arguments.contains("-UITesting")
+                        ? controller.currentHintAuditJSON
+                        : ""
+                )
         }
     }
 }

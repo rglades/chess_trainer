@@ -68,6 +68,7 @@ public final class GameController {
     private var cachedAnalysisFEN: String?
     private var cachedAnalysis: EngineAnalysis?
     private var cachedFeatures: PositionFeatures?
+    private var currentTurnHints: [GraduatedHint] = []
     private var engineTask: Task<Void, Never>?
 
     public init(
@@ -130,6 +131,33 @@ public final class GameController {
             }
         }
         return moves
+    }
+
+    /// JSON-encoded truth & cohesion audit for the currently displayed hint (used by `-UITesting`).
+    public var currentHintAuditJSON: String {
+        guard let hint = currentHint,
+              let analysis = cachedAnalysis,
+              let features = cachedFeatures
+        else { return "" }
+
+        let prior = currentTurnHints.dropLast().map { $0 }
+        let context = GroundedHintContext(
+            analysis: analysis,
+            features: features,
+            sideToMove: board.position.sideToMove,
+            level: hint.level,
+            priorHints: prior
+        )
+        let report = HintAuditReport(
+            factualViolations: EvaluationConflictGuard.auditFactualAccuracy(explanation: hint.text, context: context),
+            cohesionViolations: EvaluationConflictGuard.auditCohesion(explanation: hint.text, context: context),
+            wasOverriddenByGuard: hint.wasOverriddenByGuard,
+            bestMoveSAN: analysis.bestMoveSAN
+        )
+        guard let data = try? JSONEncoder().encode(report),
+              let json = String(data: data, encoding: .utf8)
+        else { return "" }
+        return json
     }
 
     public var canUndo: Bool {
@@ -371,9 +399,11 @@ public final class GameController {
                 analysis: analysis,
                 features: features,
                 sideToMove: board.position.sideToMove,
-                level: targetLevel
+                level: targetLevel,
+                priorHints: currentTurnHints
             )
             let hint = try await hintService.generateHint(context: context)
+            currentTurnHints.append(hint)
             currentHintLevel = targetLevel
             currentHint = hint
         } catch {
@@ -505,6 +535,7 @@ public final class GameController {
         cachedAnalysisFEN = nil
         cachedAnalysis = nil
         cachedFeatures = nil
+        currentTurnHints = []
     }
 
     private func updateDerivedState() {

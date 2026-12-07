@@ -84,4 +84,45 @@ final class EvaluationConflictGuardTests: XCTestCase {
         XCTAssertTrue(conflictResult.wasOverriddenByGuard)
         XCTAssertEqual(conflictResult.fallbackNotice, notice)
     }
+
+    func testRejectsHallucinatedPinAndFalseSquareClaimsOnQueensPawnBf4() {
+        // 1. d4 d5 2. c3 e6 — White to move, Bf4 is recommended.
+        let fen = "rnbqkbnr/ppp2ppp/4p3/3p4/3P4/2P5/PP2PPPP/RNBQKBNR w KQkq - 0 3"
+        let position = Position(fen: fen)!
+        let opening = OpeningBook.shared.lookup(sanMoves: ["d4", "d5", "c3", "e6"])
+        let features = FeatureExtractor.extract(position: position, recommendedMoveSAN: "Bf4", opening: opening)
+
+        XCTAssertTrue(features.pins.isEmpty)
+        XCTAssertNil(features.recommendedMoveCreatesPin)
+        XCTAssertTrue(features.imbalances.whiteBadBishops.isEmpty)
+        XCTAssertEqual(features.enemyDevelopedMinors, 0)
+
+        let analysis = EngineAnalysis(
+            fen: fen,
+            bestMoveUCI: "c1f4",
+            bestMoveSAN: "Bf4",
+            evaluation: .centipawns(8),
+            principalVariationUCI: ["c1f4", "g8f6", "e2e3"],
+            principalVariationSAN: ["Bf4", "Nf6", "e3"],
+            depth: 14
+        )
+        let context = GroundedHintContext(analysis: analysis, features: features, sideToMove: .white, level: .reveal)
+
+        let hallucinated = "Bf4 is the best move. It introduces a pin on the opposing knight, restricting its movement and limiting its ability to defend key squares in the center. This targets the strategic imbalance where your bishop remains passive while the opponent's pieces dominate the board."
+        let violations = EvaluationConflictGuard.auditFactualAccuracy(explanation: hallucinated, context: context)
+        XCTAssertTrue(violations.contains(where: { $0.contains("Hallucinated pin") }))
+        XCTAssertTrue(violations.contains(where: { $0.contains("opponent piece dominance") }))
+
+        let squareViolations = EvaluationConflictGuard.auditFactualAccuracy(
+            explanation: "Bf4 targets the knight on c7 cleanly.",
+            context: context
+        )
+        XCTAssertTrue(squareViolations.contains(where: { $0.contains("knight on c7") }))
+
+        let validated = EvaluationConflictGuard.validate(explanation: hallucinated, context: context)
+        XCTAssertTrue(validated.wasOverriddenByGuard)
+        XCTAssertEqual(validated.bestMoveSAN, "Bf4")
+        XCTAssertFalse(validated.text.lowercased().contains("pin"))
+        XCTAssertTrue(EvaluationConflictGuard.auditFactualAccuracy(explanation: validated.text, context: context).isEmpty)
+    }
 }

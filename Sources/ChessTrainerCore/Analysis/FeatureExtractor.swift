@@ -28,7 +28,11 @@ public enum FeatureExtractor {
             whiteAttacks: whiteAttacks,
             blackAttacks: blackAttacks
         )
-        let pins = detectPins(in: position)
+        let pins = detectPins(
+            in: position,
+            whiteAttacks: whiteAttacks,
+            blackAttacks: blackAttacks
+        )
         let kingSafety = computeKingSafety(
             in: position,
             whiteAttacks: whiteAttacks,
@@ -47,6 +51,8 @@ public enum FeatureExtractor {
         let whiteBackRankWeak = detectBackRankWeakness(for: .white, in: position)
         let blackBackRankWeak = detectBackRankWeakness(for: .black, in: position)
         let leastActive = findLeastActivePiece(for: sideColor, in: position, phase: phase)
+        let friendlyDev = developedMinorCount(for: sideColor, in: position)
+        let enemyDev = developedMinorCount(for: enemyColor, in: position)
 
         // Inspect recommended move effects on a copy of the board.
         var recGivesCheck = false
@@ -54,6 +60,14 @@ public enum FeatureExtractor {
         var recCaptures: String?
         var recIsCastling = false
         var recSummary: String?
+        var recCreatesPin: PinInfo?
+        var recBreaksPin = false
+        var recForkTargets: [String] = []
+        var recAttackedPieces: [String] = []
+        var recControlledCentral: [String] = []
+        var recDestSquare: String?
+        var recPieceKind: String?
+        var nudgeFocusCue: String?
         var motifs: [String] = []
         var strategicMoveEffects: [String] = []
         var moveTriggeredCards: [String] = []
@@ -63,7 +77,9 @@ public enum FeatureExtractor {
 
         if let san = recommendedMoveSAN, let move = Move(san: san, position: position) {
             parsedMove = move
+            recDestSquare = move.end.notation
             let pieceLabel = move.piece.kind.description.lowercased()
+            recPieceKind = pieceLabel
             switch move.result {
             case let .capture(captured):
                 recCaptures = "captures \(captured.kind.description.lowercased()) on \(captured.square.notation)"
@@ -120,7 +136,11 @@ public enum FeatureExtractor {
                 if valuableTargets.count >= 2 {
                     motifs.append("fork")
                     moveTriggeredCards.append("tactical_fork_double_attack")
+                    recForkTargets = valuableTargets.map { "\($0.kind.description.lowercased()) on \($0.square.notation)" }
                 }
+
+                recAttackedPieces = attackedEnemies.map { "\(enemyLabel) \($0.kind.description.lowercased()) on \($0.square.notation)" }
+                recControlledCentral = postAttacks.map(\.notation).filter { ["d4", "e4", "d5", "e5"].contains($0) }.sorted()
 
                 // Detect discovered attack uncovered by moving piece
                 if detectsDiscoveredAttack(
@@ -134,16 +154,30 @@ public enum FeatureExtractor {
                     moveTriggeredCards.append("tactical_discovered_attack_and_xray")
                 }
 
-                // Detect new pin created by the move
-                let postPins = detectPins(in: nextBoard.position)
+                // Detect new pin created by the move or enemy pin broken by the move
+                let postWhiteAttacks = computeAttackMap(for: .white, in: nextBoard.position)
+                let postBlackAttacks = computeAttackMap(for: .black, in: nextBoard.position)
+                let postPins = detectPins(
+                    in: nextBoard.position,
+                    whiteAttacks: postWhiteAttacks,
+                    blackAttacks: postBlackAttacks
+                )
                 let prePinSet = Set(pins.map { "\($0.pinnerSquare)-\($0.pinnedSquare)-\($0.targetSquare)" })
-                let createsNewPin = postPins.contains {
+                if let newPin = postPins.first(where: {
                     $0.pinnerColor == sideLabel && !prePinSet.contains("\($0.pinnerSquare)-\($0.pinnedSquare)-\($0.targetSquare)")
-                }
-                if createsNewPin {
+                }) {
+                    recCreatesPin = newPin
                     motifs.append("pin")
-                    strategicMoveEffects.append("creates a new pin on an opposing piece")
+                    strategicMoveEffects.append("creates a new pin on \(newPin.pinnedPiece) (\(newPin.pinnedSquare))")
                     moveTriggeredCards.append("tactical_absolute_or_relative_pin")
+                }
+
+                let preEnemyPinsCount = pins.filter { $0.pinnerColor == enemyLabel }.count
+                let postEnemyPinsCount = postPins.filter { $0.pinnerColor == enemyLabel }.count
+                if preEnemyPinsCount > 0 && postEnemyPinsCount < preEnemyPinsCount {
+                    recBreaksPin = true
+                    strategicMoveEffects.append("relieves an enemy pin")
+                    moveTriggeredCards.append("tactical_breaking_enemy_pin")
                 }
 
                 // Outpost occupation
@@ -201,6 +235,33 @@ public enum FeatureExtractor {
                 if phase == .opening {
                     moveTriggeredCards.append("opening_rapid_development")
                 }
+            }
+
+            // Build a move-free coaching focus cue for Levels 1 & 2 so L1 -> L2 -> L3 share one cohesive thread.
+            let startFile = move.start.file.number
+            let sector = startFile <= 3 ? "queenside" : (startFile >= 6 ? "kingside" : "central")
+            if recIsCheckmate {
+                nudgeFocusCue = "delivering a decisive mating attack against the opponent's king"
+            } else if recIsCastling {
+                nudgeFocusCue = "securing \(sideLabel)'s king behind a pawn shield and connecting the rooks"
+            } else if !recForkTargets.isEmpty {
+                nudgeFocusCue = "creating a simultaneous double attack against two opposing pieces"
+            } else if let newPin = recCreatesPin {
+                nudgeFocusCue = "lining up a \(newPin.lineDirection) pin against the opponent's \(newPin.pinnedPiece)"
+            } else if recBreaksPin {
+                nudgeFocusCue = "relieving the pin on \(sideLabel)'s pieces"
+            } else if let capture = recCaptures {
+                nudgeFocusCue = "winning material or resolving tension (\(capture))"
+            } else if [.knight, .bishop].contains(move.piece.kind) && (move.start.rank.value == 1 || move.start.rank.value == 8) {
+                nudgeFocusCue = "developing \(sideLabel)'s unmoved \(sector) \(pieceLabel) from the back rank onto an active square outside the pawn structure"
+            } else if ["d4", "d5", "e4", "e5"].contains(move.end.notation) && move.piece.kind == .pawn {
+                nudgeFocusCue = "claiming central space with a central pawn advance"
+            } else if move.piece.kind == .rook && strategicMoveEffects.contains(where: { $0.contains("file") || $0.contains("rank") }) {
+                nudgeFocusCue = "activating a rook onto an open or half-open line"
+            } else if phase == .endgame && move.piece.kind == .king {
+                nudgeFocusCue = "activating \(sideLabel)'s king toward the center for the endgame"
+            } else {
+                nudgeFocusCue = "improving \(sideLabel)'s \(sector) \(pieceLabel) to a more active, coordinated square"
             }
         }
 
@@ -261,6 +322,16 @@ public enum FeatureExtractor {
         var seenMoveCards = Set<String>()
         let uniqueMoveCards = moveTriggeredCards.filter { seenMoveCards.insert($0).inserted }
 
+        var validSquares = Set<String>()
+        for piece in position.pieces {
+            validSquares.insert("\(piece.kind.description.lowercased()) on \(piece.square.notation)")
+        }
+        if let postPos = postMoveBoard?.position {
+            for piece in postPos.pieces {
+                validSquares.insert("\(piece.kind.description.lowercased()) on \(piece.square.notation)")
+            }
+        }
+
         return PositionFeatures(
             sideToMove: sideLabel,
             materialBalanceWhite: materialBalance,
@@ -271,6 +342,17 @@ public enum FeatureExtractor {
             recommendedMoveCaptures: recCaptures,
             recommendedMoveIsCastling: recIsCastling,
             recommendedMoveSummary: recSummary,
+            recommendedMoveCreatesPin: recCreatesPin,
+            recommendedMoveBreaksPin: recBreaksPin,
+            recommendedMoveForkTargets: recForkTargets,
+            recommendedMoveAttackedPieces: recAttackedPieces,
+            recommendedMoveControlledCentralSquares: recControlledCentral,
+            recommendedMoveDestinationSquare: recDestSquare,
+            recommendedMovePieceKind: recPieceKind,
+            nudgeFocusCue: nudgeFocusCue,
+            friendlyDevelopedMinors: friendlyDev,
+            enemyDevelopedMinors: enemyDev,
+            validPieceSquares: validSquares,
             hangingPieces: hanging,
             pins: pins,
             kingSafety: kingSafety,
@@ -466,7 +548,10 @@ public enum FeatureExtractor {
                     }
                     return position.piece(at: ahead) != nil
                 }
-                if matchingPawns.count >= 4 && centralMatching.count >= 2 && !blockedCentral.isEmpty {
+                let legalTargets = attacksFromSquare(bishop.square, pieceKind: .bishop, color: color, in: position)
+                    .filter { position.piece(at: $0)?.color != color }
+                    .count
+                if legalTargets <= 2 && matchingPawns.count >= 4 && centralMatching.count >= 2 && !blockedCentral.isEmpty {
                     return bishop.square.notation
                 }
                 return nil
@@ -573,8 +658,9 @@ public enum FeatureExtractor {
 
     private static func findLeastActivePiece(for color: Piece.Color, in position: Position, phase: GamePhase) -> String? {
         guard phase != .endgame else { return nil }
+        let allowedKinds: [Piece.Kind] = phase == .opening ? [.knight, .bishop] : [.knight, .bishop, .rook]
         let candidates = position.pieces.filter {
-            $0.color == color && [.knight, .bishop, .rook].contains($0.kind)
+            $0.color == color && allowedKinds.contains($0.kind)
         }
         guard !candidates.isEmpty else { return nil }
 
@@ -880,7 +966,7 @@ public enum FeatureExtractor {
         if !enemyBackward.isEmpty {
             matched.append("backward_pawn_and_hole")
         }
-        if hasEnemyPawnChain(enemyColor: enemyColor, in: position) {
+        if hasEnemyPawnChain(enemyColor: enemyColor, in: position) && (imbalances.gamePhase != .opening || imbalances.closedCenter) {
             matched.append("pawn_chain_base_attack")
         }
         if hasMinorityAttackStructure(for: sideColor, in: position) {
@@ -1224,7 +1310,11 @@ public enum FeatureExtractor {
 
     // MARK: - Pins
 
-    private static func detectPins(in position: Position) -> [PinInfo] {
+    private static func detectPins(
+        in position: Position,
+        whiteAttacks: [Square: [Piece]],
+        blackAttacks: [Square: [Piece]]
+    ) -> [PinInfo] {
         var pins: [PinInfo] = []
         let orthogonalDirs = [(-1, 0), (1, 0), (0, -1), (0, 1)]
         let diagonalDirs = [(-1, -1), (-1, 1), (1, -1), (1, 1)]
@@ -1255,8 +1345,10 @@ public enum FeatureExtractor {
                             firstEnemy = occupant
                         } else if let pinned = firstEnemy {
                             let isAbsolute = (occupant.kind == .king)
-                            let isHigherValueTarget = pieceValue(occupant.kind) > pieceValue(pinned.kind)
-                            if isAbsolute || isHigherValueTarget {
+                            let targetDefenders = (occupant.color == .white ? whiteAttacks[occupant.square] : blackAttacks[occupant.square]) ?? []
+                            let isTrueRelativePin = pieceValue(occupant.kind) > pieceValue(pinned.kind)
+                                && (pieceValue(occupant.kind) > pieceValue(piece.kind) || targetDefenders.isEmpty)
+                            if isAbsolute || isTrueRelativePin {
                                 let directionLabel: String
                                 if df != 0 && dr != 0 {
                                     directionLabel = "diagonal"
