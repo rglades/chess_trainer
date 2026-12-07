@@ -43,6 +43,13 @@ public enum EvaluationConflictGuard {
         "gives away the game"
     ]
 
+    private static let vagueFillerPhrases = [
+        "in question",
+        "under analysis",
+        "the recommended move",
+        "the suggested move"
+    ]
+
     public static func validate(
         explanation: String,
         context: GroundedHintContext,
@@ -98,10 +105,11 @@ public enum EvaluationConflictGuard {
             )
         }
 
-        // 4. Verify board-level factual accuracy and Level 3 move presence.
+        // 4. Verify board-level factual accuracy, Level 3 move presence, and absence of vague meta-filler.
         let factualIssues = auditFactualAccuracy(explanation: trimmed, context: context)
         let cohesionIssues = auditCohesion(explanation: trimmed, context: context)
-        if !factualIssues.isEmpty || !cohesionIssues.isEmpty {
+        let hasVagueFiller = vagueFillerPhrases.contains(where: { lower.contains($0) })
+        if !factualIssues.isEmpty || !cohesionIssues.isEmpty || hasVagueFiller {
             return GraduatedHint(
                 level: context.level,
                 text: cohesiveGroundedFallback(for: context),
@@ -113,9 +121,13 @@ public enum EvaluationConflictGuard {
             )
         }
 
+        let finalText = context.level == .nudge
+            ? enforceLevel1Brevity(trimmed, context: context)
+            : trimmed
+
         return GraduatedHint(
             level: context.level,
-            text: trimmed,
+            text: finalText,
             engineEvalDisplay: evalDisplay,
             bestMoveSAN: context.level == .reveal ? context.analysis.bestMoveSAN : nil,
             wasOverriddenByGuard: false,
@@ -140,6 +152,16 @@ public enum EvaluationConflictGuard {
         }
         if context.level < .reveal, containsMoveOrDestinationLeak(text: trimmed, context: context) {
             issues.append("Revealed the move or destination square on Level \(context.level.rawValue)")
+        }
+        if let filler = vagueFillerPhrases.first(where: { lower.contains($0) }) {
+            issues.append("Contains vague meta-filler ('\(filler)'); name the specific piece and square directly (e.g., 'your rook on f1') instead")
+        }
+        if context.level == .nudge {
+            let wordCount = trimmed.split(whereSeparator: { $0.isWhitespace }).count
+            let sentenceCount = splitSentences(trimmed).count
+            if wordCount > maxLevel1Words || sentenceCount > 1 {
+                issues.append("Level 1 hint is too verbose (\(wordCount) words, \(sentenceCount) sentences); shorten to ONE concise sentence under 15 words")
+            }
         }
         return issues
     }
@@ -273,7 +295,13 @@ public enum EvaluationConflictGuard {
             if let evalNote {
                 return "\(evalNote) Focus on \(cue)."
             }
-            return "Look at \(cue) in this position."
+            if let pieceKind = features.recommendedMovePieceKind, let origin = features.recommendedMoveOriginSquare {
+                return "Look closely at activating your \(pieceKind) on \(origin)."
+            }
+            if let pieceKind = features.recommendedMovePieceKind {
+                return "Look closely at activating your \(pieceKind)."
+            }
+            return "Focus on \(cue)."
 
         case .idea:
             var sentences: [String] = []
@@ -283,7 +311,7 @@ public enum EvaluationConflictGuard {
             if let topCard {
                 sentences.append(topCard.positionalInsight)
             }
-            sentences.append("Aim for a move that focuses on \(cue) while keeping your pieces coordinated and your king safe.")
+            sentences.append("Ask yourself: how can you prioritize \(cue) while keeping your pieces coordinated and your king safe?")
             return sentences.joined(separator: " ")
 
         case .reveal:
@@ -303,7 +331,12 @@ public enum EvaluationConflictGuard {
                 detailParts.append("It \(features.imbalances.recommendedMoveStrategicEffects.joined(separator: " and "))")
             }
             if !features.recommendedMoveControlledCentralSquares.isEmpty {
-                detailParts.append("controlling \(features.recommendedMoveControlledCentralSquares.joined(separator: " and "))")
+                let squares = features.recommendedMoveControlledCentralSquares.joined(separator: " and ")
+                if detailParts.isEmpty {
+                    detailParts.append("It controls \(squares)")
+                } else {
+                    detailParts.append("controlling \(squares)")
+                }
             }
             if !detailParts.isEmpty {
                 sentences.append(detailParts.joined(separator: ", ") + ".")
@@ -321,6 +354,62 @@ public enum EvaluationConflictGuard {
     }
 
     // MARK: - Helpers
+
+    private static let maxLevel1Words = 18
+
+    private static func enforceLevel1Brevity(_ text: String, context: GroundedHintContext) -> String {
+        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let words = cleaned.split(whereSeparator: { $0.isWhitespace })
+        let sentences = splitSentences(cleaned)
+
+        let chosen: String
+        if sentences.count <= 1, words.count <= maxLevel1Words, !cleaned.isEmpty {
+            chosen = cleaned
+        } else if let first = sentences.first {
+            let firstWords = first.split(whereSeparator: { $0.isWhitespace })
+            if firstWords.count >= 4, firstWords.count <= maxLevel1Words {
+                chosen = first
+            } else {
+                chosen = cohesiveGroundedFallback(for: context)
+            }
+        } else {
+            chosen = cohesiveGroundedFallback(for: context)
+        }
+
+        return polishSentence(chosen)
+    }
+
+    private static func polishSentence(_ text: String) -> String {
+        var result = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let first = result.first else { return result }
+        if first.isLowercase {
+            result = first.uppercased() + result.dropFirst()
+        }
+        if let last = result.last, last != ".", last != "!", last != "?" {
+            result.append(".")
+        }
+        return result
+    }
+
+    private static func splitSentences(_ text: String) -> [String] {
+        var result: [String] = []
+        var current = ""
+        for ch in text {
+            current.append(ch)
+            if ch == "." || ch == "!" || ch == "?" {
+                let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    result.append(trimmed)
+                }
+                current = ""
+            }
+        }
+        let remainder = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !remainder.isEmpty {
+            result.append(remainder)
+        }
+        return result
+    }
 
     private static func containsMoveOrDestinationLeak(text: String, context: GroundedHintContext) -> Bool {
         if containsMoveLeak(text: text, bestMoveSAN: context.analysis.bestMoveSAN) {

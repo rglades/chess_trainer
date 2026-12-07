@@ -199,6 +199,7 @@ public struct PositionFeatures: Sendable, Equatable {
     public let recommendedMoveForkTargets: [String]
     public let recommendedMoveAttackedPieces: [String]
     public let recommendedMoveControlledCentralSquares: [String]
+    public let recommendedMoveOriginSquare: String?
     public let recommendedMoveDestinationSquare: String?
     public let recommendedMovePieceKind: String?
     public let nudgeFocusCue: String?
@@ -230,6 +231,7 @@ public struct PositionFeatures: Sendable, Equatable {
         recommendedMoveForkTargets: [String] = [],
         recommendedMoveAttackedPieces: [String] = [],
         recommendedMoveControlledCentralSquares: [String] = [],
+        recommendedMoveOriginSquare: String? = nil,
         recommendedMoveDestinationSquare: String? = nil,
         recommendedMovePieceKind: String? = nil,
         nudgeFocusCue: String? = nil,
@@ -260,6 +262,7 @@ public struct PositionFeatures: Sendable, Equatable {
         self.recommendedMoveForkTargets = recommendedMoveForkTargets
         self.recommendedMoveAttackedPieces = recommendedMoveAttackedPieces
         self.recommendedMoveControlledCentralSquares = recommendedMoveControlledCentralSquares
+        self.recommendedMoveOriginSquare = recommendedMoveOriginSquare
         self.recommendedMoveDestinationSquare = recommendedMoveDestinationSquare
         self.recommendedMovePieceKind = recommendedMovePieceKind
         self.nudgeFocusCue = nudgeFocusCue
@@ -292,6 +295,9 @@ public struct PositionFeatures: Sendable, Equatable {
         }
 
         if !includeMoveDetails, let cue = nudgeFocusCue {
+            if let pieceKind = recommendedMovePieceKind, let origin = recommendedMoveOriginSquare {
+                lines.append("Piece to focus on: \(sideToMove)'s \(pieceKind) on \(origin) (you may name \(origin), but do NOT reveal the destination square or exact move).")
+            }
             lines.append("Coaching focus for this turn (do NOT name the exact move or destination square): \(cue). Keep your advice aligned with this focus—do NOT tell the player to move a different piece type.")
         }
 

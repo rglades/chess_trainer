@@ -24,10 +24,12 @@ struct ContentView: View {
                         )
                             .frame(width: 310)
                     }
+                    .padding(16)
                 } else {
-                    VStack(spacing: 16) {
+                    VStack(spacing: 10) {
                         BoardView(controller: controller)
                             .frame(maxWidth: .infinity)
+                            .padding(.horizontal, 2)
 
                         MoveHistoryView(
                             controller: controller,
@@ -35,11 +37,13 @@ struct ContentView: View {
                             showNewGame: $showNewGame,
                             isWideLayout: false
                         )
+                            .padding(.horizontal, 14)
+                            .padding(.bottom, 8)
                             .frame(maxHeight: .infinity)
                     }
+                    .padding(.top, 4)
                 }
             }
-            .padding(16)
         }
         .sheet(isPresented: $showSettings) {
             SettingsView(controller: controller)

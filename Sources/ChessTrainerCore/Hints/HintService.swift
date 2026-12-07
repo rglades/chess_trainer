@@ -1,6 +1,67 @@
 import Foundation
 import FoundationModels
 
+@Generable(description: "A single concise Level 1 chess coaching hint.")
+struct OnDeviceNudgeHint {
+    @Guide(description: "One short sentence of 8 to 15 words naming the specific piece and its current square (such as 'your knight on b1' or 'your rook on f1') without revealing the destination square or exact move.")
+    var hint: String
+
+    var assembledText: String {
+        hint.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+@Generable(description: "A Level 2 positional chess hint with a diagnosis and a critical-thinking question.")
+struct OnDeviceIdeaHint {
+    @Guide(description: "One or two direct sentences diagnosing the positional play using concrete piece and square notation, building on Level 1 without revealing the exact move or destination square.")
+    var positionalDiagnosis: String
+
+    @Guide(description: "One direct critical-thinking question ending with '?' asking how that piece can improve the position without naming the destination square.")
+    var criticalThinkingQuestion: String
+
+    var assembledText: String {
+        let diagnosis = OnDeviceHintFormatting.ensureSentence(positionalDiagnosis, defaultEnding: ".")
+        let question = OnDeviceHintFormatting.ensureSentence(criticalThinkingQuestion, defaultEnding: "?")
+        return [diagnosis, question].filter { !$0.isEmpty }.joined(separator: " ")
+    }
+}
+
+@Generable(description: "A Level 3 chess hint revealing the best move and explaining why it is best.")
+struct OnDeviceRevealHint {
+    @Guide(description: "One clear opening sentence explicitly naming the best move in SAN notation and stating which piece moves from its origin square to its destination square.")
+    var bestMoveReveal: String
+
+    @Guide(description: "One or two concrete sentences explaining why this move is best using exact square notation and only verified facts from the prompt.")
+    var positionalReasoning: String
+
+    @Guide(description: "One concise sentence describing the follow-up plan or continuation.")
+    var followUpPlan: String
+
+    var assembledText: String {
+        [
+            OnDeviceHintFormatting.ensureSentence(bestMoveReveal, defaultEnding: "."),
+            OnDeviceHintFormatting.ensureSentence(positionalReasoning, defaultEnding: "."),
+            OnDeviceHintFormatting.ensureSentence(followUpPlan, defaultEnding: ".")
+        ]
+        .filter { !$0.isEmpty }
+        .joined(separator: " ")
+    }
+}
+
+private enum OnDeviceHintFormatting {
+    static func ensureSentence(_ raw: String, defaultEnding: Character) -> String {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let first = text.first else { return "" }
+        if first.isLowercase {
+            text = first.uppercased() + text.dropFirst()
+        }
+        if let last = text.last, last != ".", last != "!", last != "?" {
+            text.append(defaultEnding)
+        }
+        return text
+    }
+}
+
 public protocol HintExplaining: Sendable {
     var isModelAvailable: Bool { get }
     func generateHint(context: GroundedHintContext) async throws -> GraduatedHint
@@ -34,44 +95,54 @@ public final class FoundationModelsHintService: HintExplaining, @unchecked Senda
             useCase: .general,
             guardrails: .permissiveContentTransformations
         )
-        let tool = EvaluateVariationTool(fen: context.analysis.fen, engine: engine)
-        let prompt = HintPromptBuilder.buildPrompt(for: context)
+        let instructions = HintPromptBuilder.compactOnDeviceInstructions(for: context.level)
+        let prompt = HintPromptBuilder.buildCompactOnDevicePrompt(for: context)
 
         do {
             let session = LanguageModelSession(
                 model: model,
-                tools: [tool],
-                instructions: HintPromptBuilder.systemInstructions
+                tools: [],
+                instructions: instructions
             )
-            let response = try await session.respond(to: prompt)
-            var candidate = response.content
+            var candidate = try await respondStructured(session: session, prompt: prompt, level: context.level)
             let issues = EvaluationConflictGuard.detectRetryableIssues(explanation: candidate, context: context)
             if !issues.isEmpty {
+                let extraReminder: String = switch context.level {
+                case .nudge:
+                    " Reply with ONLY ONE short sentence (8 to 15 words) naming the piece on its current square, without revealing \(context.analysis.bestMoveSAN)."
+                case .idea:
+                    " Keep concrete piece and square notation, include a guiding question, and do NOT reveal \(context.analysis.bestMoveSAN)."
+                case .reveal:
+                    " Explicitly name \(context.analysis.bestMoveSAN) and use ONLY verified facts from the prompt."
+                }
                 let correctionPrompt = """
-                Your draft had accuracy or coaching issues for this exact board: \(issues.joined(separator: "; ")).
-                Rewrite the Level \(context.level.rawValue) hint in plain text using ONLY verified facts from Position Notes.
+                Your draft had accuracy or coaching issues: \(issues.joined(separator: "; ")).
+                Rewrite the Level \(context.level.rawValue) hint in plain text using ONLY verified facts from the prompt.\(extraReminder)
                 """
-                let retryResponse = try await session.respond(to: correctionPrompt)
-                candidate = retryResponse.content
+                candidate = try await respondStructured(session: session, prompt: correctionPrompt, level: context.level)
             }
             return EvaluationConflictGuard.validate(
                 explanation: candidate,
                 context: context
             )
-        } catch LanguageModelSession.GenerationError.guardrailViolation {
-            // Retry once without tools in case tool schema/output triggered the safety classifier.
+        } catch is LanguageModelSession.GenerationError {
+            // Fall back to an unconstrained short response on generation/schema/guardrail errors.
             do {
                 let simpleSession = LanguageModelSession(
                     model: model,
-                    instructions: HintPromptBuilder.systemInstructions
+                    instructions: instructions
                 )
-                let response = try await simpleSession.respond(to: prompt)
+                let options = GenerationOptions(
+                    samplingMode: nil,
+                    temperature: 0.2,
+                    maximumResponseTokens: maxResponseTokens(for: context.level)
+                )
+                let response = try await simpleSession.respond(to: prompt, options: options)
                 return EvaluationConflictGuard.validate(
                     explanation: response.content,
                     context: context
                 )
-            } catch LanguageModelSession.GenerationError.guardrailViolation {
-                // Fall back to a deterministic grounded explanation so the user never sees a safety error.
+            } catch is LanguageModelSession.GenerationError {
                 let fallbackText = deterministicFallback(for: context)
                 return EvaluationConflictGuard.validate(
                     explanation: fallbackText,
@@ -116,6 +187,10 @@ public final class FoundationModelsHintService: HintExplaining, @unchecked Senda
             let session = LanguageModelSession(model: model)
             let response = try await session.respond(to: "Reply with exactly: Connected!")
             let text = response.content.trimmingCharacters(in: .whitespacesAndNewlines)
+            if #available(iOS 27.0, macOS 27.0, *) {
+                let variantLabel = SystemLanguageModel.default.variant.displayName
+                return .success("Apple On-Device Foundation Models (\(variantLabel)): \(text)")
+            }
             return .success("Apple On-Device Foundation Models: \(text)")
         } catch {
             return .failure(NSError(
@@ -128,5 +203,81 @@ public final class FoundationModelsHintService: HintExplaining, @unchecked Senda
 
     public func deterministicFallback(for context: GroundedHintContext) -> String {
         EvaluationConflictGuard.cohesiveGroundedFallback(for: context)
+    }
+
+    private func maxResponseTokens(for level: HintLevel) -> Int {
+        switch level {
+        case .nudge: 60
+        case .idea: 150
+        case .reveal: 230
+        }
+    }
+
+    private func respondStructured(
+        session: LanguageModelSession,
+        prompt: String,
+        level: HintLevel
+    ) async throws -> String {
+        let maxTokens = maxResponseTokens(for: level)
+        if #available(iOS 27.0, macOS 27.0, *) {
+            let options = GenerationOptions(
+                samplingMode: nil,
+                temperature: 0.2,
+                maximumResponseTokens: maxTokens,
+                toolCallingMode: .disallowed
+            )
+            let reasoning: ContextOptions.ReasoningLevel = (level == .nudge) ? .light : .moderate
+            let contextOptions = ContextOptions(includeSchemaInPrompt: true, reasoningLevel: reasoning)
+
+            switch level {
+            case .nudge:
+                return try await session.respond(
+                    to: prompt,
+                    generating: OnDeviceNudgeHint.self,
+                    options: options,
+                    contextOptions: contextOptions
+                ).content.assembledText
+            case .idea:
+                return try await session.respond(
+                    to: prompt,
+                    generating: OnDeviceIdeaHint.self,
+                    options: options,
+                    contextOptions: contextOptions
+                ).content.assembledText
+            case .reveal:
+                return try await session.respond(
+                    to: prompt,
+                    generating: OnDeviceRevealHint.self,
+                    options: options,
+                    contextOptions: contextOptions
+                ).content.assembledText
+            }
+        } else {
+            let options = GenerationOptions(
+                samplingMode: nil,
+                temperature: 0.2,
+                maximumResponseTokens: maxTokens
+            )
+            switch level {
+            case .nudge:
+                return try await session.respond(
+                    to: prompt,
+                    generating: OnDeviceNudgeHint.self,
+                    options: options
+                ).content.assembledText
+            case .idea:
+                return try await session.respond(
+                    to: prompt,
+                    generating: OnDeviceIdeaHint.self,
+                    options: options
+                ).content.assembledText
+            case .reveal:
+                return try await session.respond(
+                    to: prompt,
+                    generating: OnDeviceRevealHint.self,
+                    options: options
+                ).content.assembledText
+            }
+        }
     }
 }

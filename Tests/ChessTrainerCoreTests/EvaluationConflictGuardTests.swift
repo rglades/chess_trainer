@@ -125,4 +125,33 @@ final class EvaluationConflictGuardTests: XCTestCase {
         XCTAssertFalse(validated.text.lowercased().contains("pin"))
         XCTAssertTrue(EvaluationConflictGuard.auditFactualAccuracy(explanation: validated.text, context: context).isEmpty)
     }
+
+    func testEnforcesLevel1Brevity() {
+        let context = makeContext(eval: .centipawns(30), level: .nudge, bestMoveSAN: "Nf3")
+
+        // Multi-sentence verbose output should be trimmed to just the concise first sentence.
+        let verboseMulti = "Look at your kingside pieces to claim central influence. You want to develop rapidly so your pieces work together toward the center while keeping your king safe and preparing to castle early."
+        let trimmedResult = EvaluationConflictGuard.validate(explanation: verboseMulti, context: context)
+        XCTAssertEqual(trimmedResult.text, "Look at your kingside pieces to claim central influence.")
+        XCTAssertLessThanOrEqual(trimmedResult.text.split(whereSeparator: { $0.isWhitespace }).count, 18)
+
+        // Single huge run-on sentence should fall back to the concise 1-sentence grounded hint.
+        let verboseRunOn = "Consider how bringing out your undeveloped minor piece toward the central squares helps you control key territory while simultaneously preparing kingside castling and keeping all of your other pieces well coordinated in the opening phase."
+        let fallbackResult = EvaluationConflictGuard.validate(explanation: verboseRunOn, context: context)
+        XCTAssertLessThanOrEqual(fallbackResult.text.split(whereSeparator: { $0.isWhitespace }).count, 18)
+    }
+
+    func testRejectsVagueFillerAndUsesOriginSquareNotation() {
+        let context = makeContext(eval: .centipawns(30), level: .nudge, bestMoveSAN: "Nf3")
+        XCTAssertEqual(context.features.recommendedMoveOriginSquare, "g1")
+
+        let vague = "Consider activating the minor piece in question for the position under analysis."
+        let issues = EvaluationConflictGuard.detectRetryableIssues(explanation: vague, context: context)
+        XCTAssertTrue(issues.contains(where: { $0.contains("in question") }))
+
+        let validated = EvaluationConflictGuard.validate(explanation: vague, context: context)
+        XCTAssertTrue(validated.wasOverriddenByGuard)
+        XCTAssertTrue(validated.text.contains("knight on g1"))
+        XCTAssertFalse(validated.text.lowercased().contains("in question"))
+    }
 }

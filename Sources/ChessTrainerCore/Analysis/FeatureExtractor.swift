@@ -65,6 +65,7 @@ public enum FeatureExtractor {
         var recForkTargets: [String] = []
         var recAttackedPieces: [String] = []
         var recControlledCentral: [String] = []
+        var recOriginSquare: String?
         var recDestSquare: String?
         var recPieceKind: String?
         var nudgeFocusCue: String?
@@ -77,6 +78,7 @@ public enum FeatureExtractor {
 
         if let san = recommendedMoveSAN, let move = Move(san: san, position: position) {
             parsedMove = move
+            recOriginSquare = move.start.notation
             recDestSquare = move.end.notation
             let pieceLabel = move.piece.kind.description.lowercased()
             recPieceKind = pieceLabel
@@ -237,31 +239,30 @@ public enum FeatureExtractor {
                 }
             }
 
-            // Build a move-free coaching focus cue for Levels 1 & 2 so L1 -> L2 -> L3 share one cohesive thread.
-            let startFile = move.start.file.number
-            let sector = startFile <= 3 ? "queenside" : (startFile >= 6 ? "kingside" : "central")
+            // Build a move-free coaching focus cue using concrete piece + origin square notation so L1 -> L2 -> L3 share one cohesive thread.
+            let pieceRef = "your \(pieceLabel) on \(move.start.notation)"
             if recIsCheckmate {
-                nudgeFocusCue = "delivering a decisive mating attack against the opponent's king"
+                nudgeFocusCue = "delivering a decisive mating attack with \(pieceRef)"
             } else if recIsCastling {
-                nudgeFocusCue = "securing \(sideLabel)'s king behind a pawn shield and connecting the rooks"
+                nudgeFocusCue = "castling your king on \(move.start.notation) to safety and connecting your rooks"
             } else if !recForkTargets.isEmpty {
-                nudgeFocusCue = "creating a simultaneous double attack against two opposing pieces"
+                nudgeFocusCue = "using \(pieceRef) to create a double attack against \(recForkTargets.joined(separator: " and "))"
             } else if let newPin = recCreatesPin {
-                nudgeFocusCue = "lining up a \(newPin.lineDirection) pin against the opponent's \(newPin.pinnedPiece)"
+                nudgeFocusCue = "using \(pieceRef) to line up a \(newPin.lineDirection) pin against the \(newPin.pinnedPiece) on \(newPin.pinnedSquare)"
             } else if recBreaksPin {
-                nudgeFocusCue = "relieving the pin on \(sideLabel)'s pieces"
+                nudgeFocusCue = "relieving the pin by moving \(pieceRef)"
             } else if let capture = recCaptures {
-                nudgeFocusCue = "winning material or resolving tension (\(capture))"
+                nudgeFocusCue = "using \(pieceRef) to resolve tension (\(capture))"
             } else if [.knight, .bishop].contains(move.piece.kind) && (move.start.rank.value == 1 || move.start.rank.value == 8) {
-                nudgeFocusCue = "developing \(sideLabel)'s unmoved \(sector) \(pieceLabel) from the back rank onto an active square outside the pawn structure"
+                nudgeFocusCue = "developing \(pieceRef) onto an active square outside the pawn structure"
             } else if ["d4", "d5", "e4", "e5"].contains(move.end.notation) && move.piece.kind == .pawn {
-                nudgeFocusCue = "claiming central space with a central pawn advance"
+                nudgeFocusCue = "advancing \(pieceRef) to claim central space"
             } else if move.piece.kind == .rook && strategicMoveEffects.contains(where: { $0.contains("file") || $0.contains("rank") }) {
-                nudgeFocusCue = "activating a rook onto an open or half-open line"
+                nudgeFocusCue = "activating \(pieceRef) onto an open or half-open line"
             } else if phase == .endgame && move.piece.kind == .king {
-                nudgeFocusCue = "activating \(sideLabel)'s king toward the center for the endgame"
+                nudgeFocusCue = "activating \(pieceRef) toward the center for the endgame"
             } else {
-                nudgeFocusCue = "improving \(sideLabel)'s \(sector) \(pieceLabel) to a more active, coordinated square"
+                nudgeFocusCue = "improving \(pieceRef) to a more active, coordinated square"
             }
         }
 
@@ -347,6 +348,7 @@ public enum FeatureExtractor {
             recommendedMoveForkTargets: recForkTargets,
             recommendedMoveAttackedPieces: recAttackedPieces,
             recommendedMoveControlledCentralSquares: recControlledCentral,
+            recommendedMoveOriginSquare: recOriginSquare,
             recommendedMoveDestinationSquare: recDestSquare,
             recommendedMovePieceKind: recPieceKind,
             nudgeFocusCue: nudgeFocusCue,
