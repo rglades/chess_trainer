@@ -39,6 +39,67 @@ public enum HintLevel: Int, Sendable, CaseIterable, Comparable, Codable {
     }
 }
 
+public struct BoardSquareHighlight: Sendable, Equatable {
+    public enum Role: String, Sendable, Equatable {
+        case focusPiece
+        case imbalanceTarget
+        case threat
+    }
+
+    public let square: String
+    public let role: Role
+
+    public init(square: String, role: Role) {
+        self.square = square
+        self.role = role
+    }
+}
+
+public struct BoardArrowOverlay: Sendable, Equatable {
+    public enum Role: String, Sendable, Equatable {
+        case primaryMove
+        case followUp
+    }
+
+    public let fromSquare: String
+    public let toSquare: String
+    public let role: Role
+
+    public init(fromSquare: String, toSquare: String, role: Role) {
+        self.fromSquare = fromSquare
+        self.toSquare = toSquare
+        self.role = role
+    }
+}
+
+public struct HintBoardOverlay: Sendable, Equatable {
+    public let highlights: [BoardSquareHighlight]
+    public let arrows: [BoardArrowOverlay]
+
+    public var isEmpty: Bool {
+        highlights.isEmpty && arrows.isEmpty
+    }
+
+    public init(highlights: [BoardSquareHighlight] = [], arrows: [BoardArrowOverlay] = []) {
+        self.highlights = highlights
+        self.arrows = arrows
+    }
+}
+
+public struct OpponentThreat: Sendable, Equatable {
+    public let san: String
+    public let fromSquare: String
+    public let toSquare: String
+    public let description: String
+
+    public init(san: String, fromSquare: String, toSquare: String, description: String) {
+        self.san = san
+        self.fromSquare = fromSquare
+        self.toSquare = toSquare
+        self.description = description
+    }
+}
+
 public struct GraduatedHint: Sendable, Equatable {
     public let level: HintLevel
     public let text: String
@@ -47,6 +108,7 @@ public struct GraduatedHint: Sendable, Equatable {
     public let wasOverriddenByGuard: Bool
     public let openingName: String?
     public let fallbackNotice: String?
+    public let boardOverlay: HintBoardOverlay?
 
     public init(
         level: HintLevel,
@@ -55,7 +117,8 @@ public struct GraduatedHint: Sendable, Equatable {
         bestMoveSAN: String?,
         wasOverriddenByGuard: Bool,
         openingName: String?,
-        fallbackNotice: String? = nil
+        fallbackNotice: String? = nil,
+        boardOverlay: HintBoardOverlay? = nil
     ) {
         self.level = level
         self.text = text
@@ -64,6 +127,7 @@ public struct GraduatedHint: Sendable, Equatable {
         self.wasOverriddenByGuard = wasOverriddenByGuard
         self.openingName = openingName
         self.fallbackNotice = fallbackNotice
+        self.boardOverlay = boardOverlay
     }
 }
 
@@ -73,18 +137,24 @@ public struct GroundedHintContext: Sendable {
     public let sideToMove: Piece.Color
     public let level: HintLevel
     public let priorHints: [GraduatedHint]
+    public let opponentThreat: OpponentThreat?
+    public let plainEnglishPV: [String]
 
     public init(
         analysis: EngineAnalysis,
         features: PositionFeatures,
         sideToMove: Piece.Color,
         level: HintLevel,
-        priorHints: [GraduatedHint] = []
+        priorHints: [GraduatedHint] = [],
+        opponentThreat: OpponentThreat? = nil,
+        plainEnglishPV: [String] = []
     ) {
         self.analysis = analysis
         self.features = features
         self.sideToMove = sideToMove
         self.level = level
         self.priorHints = priorHints
+        self.opponentThreat = opponentThreat
+        self.plainEnglishPV = plainEnglishPV
     }
 }

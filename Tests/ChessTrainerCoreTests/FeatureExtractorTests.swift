@@ -78,4 +78,36 @@ final class FeatureExtractorTests: XCTestCase {
         XCTAssertEqual(promo.recommendedMoveSummary, "White pawn moves from a7 to a8 and promotes to a queen")
         XCTAssertTrue(promo.tacticalMotifs.contains("pawn promotion"))
     }
+
+    func test2DMoveDeltaPlainEnglishPVAndBoardOverlays() {
+        // Horwitz-style position: White knight on e2 -> Nf4 attacks Black knight on g6 and pawn on e6.
+        let fen = "r2qk2r/pbppbppp/1p2pnn1/2B2pB1/3P4/2P1P3/PP1NNPPP/R2Q1RK1 w kq - 0 9"
+        let position = Position(fen: fen)!
+        let features = FeatureExtractor.extract(position: position, recommendedMoveSAN: "Nf4")
+
+        XCTAssertNotNil(features.move2DDelta)
+        XCTAssertEqual(features.move2DDelta?.originSquare, "e2")
+        XCTAssertEqual(features.move2DDelta?.destinationSquare, "f4")
+        XCTAssertTrue(features.move2DDelta?.newlyAttackedEnemies.contains("Black knight on g6") == true)
+        XCTAssertTrue(features.move2DDelta?.newlyAttackedEnemies.contains("Black pawn on e6") == true)
+        XCTAssertGreaterThan(features.move2DDelta?.mobilityAfter ?? 0, features.move2DDelta?.mobilityBefore ?? 0)
+
+        let pvSteps = FeatureExtractor.describePrincipalVariation(fen: fen, pvUCI: ["e2f4", "g6f4"])
+        XCTAssertEqual(pvSteps.count, 2)
+        XCTAssertTrue(pvSteps[0].contains("White plays Nf4"))
+        XCTAssertTrue(pvSteps[1].contains("captures knight on f4"))
+
+        // Level 1 & Level 2 must NOT have arrows or destination square highlights.
+        let l1Overlay = FeatureExtractor.buildBoardOverlay(for: .nudge, features: features, opponentThreat: nil, pvUCI: ["e2f4", "g6f4"])
+        XCTAssertTrue(l1Overlay.arrows.isEmpty)
+        XCTAssertEqual(l1Overlay.highlights.first?.square, "e2")
+
+        let l2Overlay = FeatureExtractor.buildBoardOverlay(for: .idea, features: features, opponentThreat: nil, pvUCI: ["e2f4", "g6f4"])
+        XCTAssertTrue(l2Overlay.arrows.isEmpty)
+        XCTAssertFalse(l2Overlay.highlights.contains { $0.square == "f4" })
+        XCTAssertTrue(l2Overlay.highlights.contains { $0.square == "g6" && $0.role == .imbalanceTarget })
+
+        let l3Overlay = FeatureExtractor.buildBoardOverlay(for: .reveal, features: features, opponentThreat: nil, pvUCI: ["e2f4", "g6f4"])
+        XCTAssertEqual(l3Overlay.arrows.first, BoardArrowOverlay(fromSquare: "e2", toSquare: "f4", role: .primaryMove))
+    }
 }

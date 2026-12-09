@@ -103,9 +103,9 @@ final class GameControllerTests: XCTestCase {
         XCTAssertEqual(controller.currentHintLevel, .reveal)
         XCTAssertEqual(controller.currentHint?.bestMoveSAN, "Nf3")
 
-        // 1 depth-14 hint analysis reused across L1 -> L2 -> L3.
+        // 1 depth-14 hint analysis + 1 depth-8 opponent threat probe reused across L1 -> L2 -> L3.
         let calls = await engine.analyzeCallCount
-        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(calls, 2)
     }
 
     func testUnavailableModelHidesHintButton() {
@@ -130,5 +130,68 @@ final class GameControllerTests: XCTestCase {
         XCTAssertTrue(controller.legalDestinations.isEmpty)
         XCTAssertNil(controller.pendingPromotion)
         XCTAssertTrue(controller.legalMovesUCI.isEmpty)
+    }
+
+    func testCoachingPreferencesPersistenceAndLevelSkipping() {
+        let suiteName = "CoachingPreferencesTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let prefs = CoachingPreferences(
+            hintsEnabled: true,
+            level1Enabled: false,
+            level2Enabled: true,
+            level3Enabled: true,
+            showBoardOverlays: false
+        )
+        prefs.save(to: defaults)
+
+        let loaded = CoachingPreferences.load(from: defaults)
+        XCTAssertEqual(loaded, prefs)
+        XCTAssertEqual(loaded.enabledHintLevels, [.idea, .reveal])
+        XCTAssertEqual(loaded.nextEnabledLevel(after: nil), .idea)
+        XCTAssertEqual(loaded.nextEnabledLevel(after: .idea), .reveal)
+        XCTAssertNil(loaded.nextEnabledLevel(after: .reveal))
+
+        let disabled = CoachingPreferences(hintsEnabled: false)
+        XCTAssertTrue(disabled.enabledHintLevels.isEmpty)
+        XCTAssertNil(disabled.nextEnabledLevel(after: nil))
+    }
+
+    func testMoveHistoryReviewAndPerPlySavedHints() async throws {
+        let controller = GameController(
+            engine: MockEngine(),
+            hintService: MockHintService(isModelAvailable: true),
+            openingBook: OpeningBook.shared,
+            coachingPreferences: CoachingPreferences()
+        )
+
+        // Play 1. e4 (engine replies 1... e5)
+        controller.tapSquare(.e2)
+        controller.tapSquare(.e4)
+        try await Task.sleep(for: .milliseconds(60))
+        XCTAssertEqual(controller.sanHistory, ["e4", "e5"])
+
+        // Request Level 1 hint at ply 2 (after 1... e5)
+        await controller.requestNextHint()
+        XCTAssertEqual(controller.currentHint?.level, .nudge)
+        XCTAssertEqual(controller.moveRecords[1].hasSavedHints, true)
+        XCTAssertEqual(controller.moveRecords[0].hasSavedHints, false)
+
+        // Review ply 1 (after 1. e4) — no hints were asked there, board is read-only
+        controller.selectReviewPly(1)
+        XCTAssertTrue(controller.isReviewingHistory)
+        XCTAssertNil(controller.displayedHint)
+        XCTAssertNotNil(controller.displayedPosition.piece(at: .e4))
+        XCTAssertNil(controller.displayedPosition.piece(at: .e5))
+
+        // Tapping squares during review must not mutate the board
+        controller.tapSquare(.d2)
+        XCTAssertNil(controller.selectedSquare)
+
+        // Review ply 2 — saved hint appears (Wait: ply 2 == snapshots.count, so selectReviewPly(2) exits to live)
+        controller.exitReviewMode()
+        XCTAssertFalse(controller.isReviewingHistory)
+        XCTAssertEqual(controller.displayedHint?.level, .nudge)
     }
 }

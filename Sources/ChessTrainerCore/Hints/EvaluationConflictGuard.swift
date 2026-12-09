@@ -60,6 +60,13 @@ public enum EvaluationConflictGuard {
         let cp = context.analysis.evaluation.centipawnEquivalent(for: context.sideToMove)
         let lower = trimmed.lowercased()
 
+        let overlay = FeatureExtractor.buildBoardOverlay(
+            for: context.level,
+            features: context.features,
+            opponentThreat: context.opponentThreat,
+            pvUCI: context.analysis.principalVariationUCI
+        )
+
         // 1. Check evaluation conflict: negative engine eval vs overly optimistic explanation.
         if cp <= -100, positiveClaims.contains(where: { lower.contains($0) }) {
             return GraduatedHint(
@@ -72,7 +79,8 @@ public enum EvaluationConflictGuard {
                 bestMoveSAN: context.level == .reveal ? context.analysis.bestMoveSAN : nil,
                 wasOverriddenByGuard: true,
                 openingName: context.features.opening?.displayTitle,
-                fallbackNotice: fallbackNotice
+                fallbackNotice: fallbackNotice,
+                boardOverlay: overlay
             )
         }
 
@@ -88,7 +96,8 @@ public enum EvaluationConflictGuard {
                 bestMoveSAN: context.level == .reveal ? context.analysis.bestMoveSAN : nil,
                 wasOverriddenByGuard: true,
                 openingName: context.features.opening?.displayTitle,
-                fallbackNotice: fallbackNotice
+                fallbackNotice: fallbackNotice,
+                boardOverlay: overlay
             )
         }
 
@@ -101,7 +110,8 @@ public enum EvaluationConflictGuard {
                 bestMoveSAN: nil,
                 wasOverriddenByGuard: true,
                 openingName: context.features.opening?.displayTitle,
-                fallbackNotice: fallbackNotice
+                fallbackNotice: fallbackNotice,
+                boardOverlay: overlay
             )
         }
 
@@ -117,7 +127,8 @@ public enum EvaluationConflictGuard {
                 bestMoveSAN: context.level == .reveal ? context.analysis.bestMoveSAN : nil,
                 wasOverriddenByGuard: true,
                 openingName: context.features.opening?.displayTitle,
-                fallbackNotice: fallbackNotice
+                fallbackNotice: fallbackNotice,
+                boardOverlay: overlay
             )
         }
 
@@ -132,7 +143,8 @@ public enum EvaluationConflictGuard {
             bestMoveSAN: context.level == .reveal ? context.analysis.bestMoveSAN : nil,
             wasOverriddenByGuard: false,
             openingName: context.features.opening?.displayTitle,
-            fallbackNotice: fallbackNotice
+            fallbackNotice: fallbackNotice,
+            boardOverlay: overlay
         )
     }
 
@@ -159,7 +171,9 @@ public enum EvaluationConflictGuard {
         if context.level == .nudge {
             let wordCount = trimmed.split(whereSeparator: { $0.isWhitespace }).count
             let sentenceCount = splitSentences(trimmed).count
-            if wordCount > maxLevel1Words || sentenceCount > 1 {
+            if wordCount < minLevel1Words {
+                issues.append("Level 1 hint is an incomplete fragment (\(wordCount) words); write ONE complete sentence of 8 to 15 words")
+            } else if wordCount > maxLevel1Words || sentenceCount > 1 {
                 issues.append("Level 1 hint is too verbose (\(wordCount) words, \(sentenceCount) sentences); shorten to ONE concise sentence under 15 words")
             }
         }
@@ -223,6 +237,16 @@ public enum EvaluationConflictGuard {
             {
                 violations.append("False claim of opponent piece dominance when opponent has 0 developed minor pieces")
             }
+
+            if matchesRegex(#"\b[a-h][1-8]\s+file\b"#, in: lower) {
+                violations.append("Invalid chess geometry ('<square> file' does not exist) in clause: '\(clause)'")
+            }
+            if matchesRegex(#"\bknight\b[^.!?]*\bblocked by\b"#, in: lower) {
+                violations.append("Invalid chess geometry (knights jump and cannot be blocked) in clause: '\(clause)'")
+            }
+            if matchesRegex(#"\bknight\b[^.!?]*\bdiagonals?\b"#, in: lower) {
+                violations.append("Invalid chess geometry (knights do not move along diagonals) in clause: '\(clause)'")
+            }
         }
 
         // Verify any explicit "<piece> on <square>" claims against pre-move, post-move, and PV squares.
@@ -240,6 +264,53 @@ public enum EvaluationConflictGuard {
                     let key = "\(kind) on \(sq)"
                     if !allowedSquares.contains(key) {
                         violations.append("Hallucinated piece location '\(key)'")
+                    }
+                }
+            }
+
+            // Verify color ownership when the hint says "your <piece> on <sq>", "opponent's <piece> on <sq>", or "<color> <piece> on <sq>".
+            let owned = ownedPieceSquaresWithPV(context: context)
+            if !owned.white.isEmpty || !owned.black.isEmpty {
+                let friendly = (context.sideToMove == .white) ? owned.white : owned.black
+                let enemy = (context.sideToMove == .white) ? owned.black : owned.white
+                let fullRange = NSRange(explanation.startIndex..., in: explanation)
+
+                if let yourRegex = try? NSRegularExpression(pattern: #"\b(your)\s+(pawn|knight|bishop|rook|queen|king)\s+on\s+([a-h][1-8])\b"#, options: [.caseInsensitive]) {
+                    for match in yourRegex.matches(in: explanation, range: fullRange) {
+                        guard let kindRange = Range(match.range(at: 2), in: explanation),
+                              let sqRange = Range(match.range(at: 3), in: explanation)
+                        else { continue }
+                        let key = "\(explanation[kindRange].lowercased()) on \(explanation[sqRange].lowercased())"
+                        if !friendly.contains(key) {
+                            violations.append("Wrong piece ownership: claimed 'your \(key)'")
+                        }
+                    }
+                }
+
+                if let oppRegex = try? NSRegularExpression(pattern: #"\b(?:opponent['’]s|enemy)\s+(pawn|knight|bishop|rook|queen|king)\s+on\s+([a-h][1-8])\b"#, options: [.caseInsensitive]) {
+                    for match in oppRegex.matches(in: explanation, range: fullRange) {
+                        guard let kindRange = Range(match.range(at: 1), in: explanation),
+                              let sqRange = Range(match.range(at: 2), in: explanation)
+                        else { continue }
+                        let key = "\(explanation[kindRange].lowercased()) on \(explanation[sqRange].lowercased())"
+                        if !enemy.contains(key) {
+                            violations.append("Wrong piece ownership: claimed opponent's '\(key)'")
+                        }
+                    }
+                }
+
+                if let colorRegex = try? NSRegularExpression(pattern: #"\b(white|black)(?:['’]s)?\s+(pawn|knight|bishop|rook|queen|king)\s+on\s+([a-h][1-8])\b"#, options: [.caseInsensitive]) {
+                    for match in colorRegex.matches(in: explanation, range: fullRange) {
+                        guard let colorRange = Range(match.range(at: 1), in: explanation),
+                              let kindRange = Range(match.range(at: 2), in: explanation),
+                              let sqRange = Range(match.range(at: 3), in: explanation)
+                        else { continue }
+                        let color = explanation[colorRange].lowercased()
+                        let key = "\(explanation[kindRange].lowercased()) on \(explanation[sqRange].lowercased())"
+                        let expectedSet = (color == "white") ? owned.white : owned.black
+                        if !expectedSet.contains(key) {
+                            violations.append("Wrong piece color: claimed '\(color) \(key)'")
+                        }
                     }
                 }
             }
@@ -295,6 +366,12 @@ public enum EvaluationConflictGuard {
             if let evalNote {
                 return "\(evalNote) Focus on \(cue)."
             }
+            if let cue = features.nudgeFocusCue {
+                let candidate = polishSentence("Focus on \(cue).")
+                if candidate.split(whereSeparator: { $0.isWhitespace }).count <= maxLevel1Words {
+                    return candidate
+                }
+            }
             if let pieceKind = features.recommendedMovePieceKind, let origin = features.recommendedMoveOriginSquare {
                 return "Look closely at activating your \(pieceKind) on \(origin)."
             }
@@ -338,10 +415,30 @@ public enum EvaluationConflictGuard {
                     detailParts.append("controlling \(squares)")
                 }
             }
-            if !detailParts.isEmpty {
+            if let delta = features.move2DDelta {
+                var deltaParts: [String] = []
+                if !delta.newlyAttackedEnemies.isEmpty {
+                    deltaParts.append("It targets \(delta.newlyAttackedEnemies.joined(separator: " and "))")
+                }
+                if !delta.newlyDefendedFriendlies.isEmpty {
+                    deltaParts.append("defends \(delta.newlyDefendedFriendlies.joined(separator: " and "))")
+                }
+                if !delta.openedFiles.isEmpty {
+                    deltaParts.append("opens the \(delta.openedFiles.joined(separator: "/")) file")
+                }
+                if !deltaParts.isEmpty {
+                    sentences.append(deltaParts.joined(separator: ", ") + ".")
+                } else if !detailParts.isEmpty {
+                    sentences.append(detailParts.joined(separator: ", ") + ".")
+                }
+            } else if !detailParts.isEmpty {
                 sentences.append(detailParts.joined(separator: ", ") + ".")
             } else if let topCard {
                 sentences.append(topCard.positionalInsight)
+            }
+
+            if !context.plainEnglishPV.isEmpty {
+                sentences.append("Expected continuation: \(context.plainEnglishPV.prefix(3).joined(separator: "; ")).")
             }
 
             if features.recommendedMoveGivesCheck {
@@ -355,6 +452,7 @@ public enum EvaluationConflictGuard {
 
     // MARK: - Helpers
 
+    private static let minLevel1Words = 6
     private static let maxLevel1Words = 18
 
     private static func enforceLevel1Brevity(_ text: String, context: GroundedHintContext) -> String {
@@ -363,11 +461,11 @@ public enum EvaluationConflictGuard {
         let sentences = splitSentences(cleaned)
 
         let chosen: String
-        if sentences.count <= 1, words.count <= maxLevel1Words, !cleaned.isEmpty {
+        if sentences.count <= 1, words.count >= minLevel1Words, words.count <= maxLevel1Words, !cleaned.isEmpty {
             chosen = cleaned
         } else if let first = sentences.first {
             let firstWords = first.split(whereSeparator: { $0.isWhitespace })
-            if firstWords.count >= 4, firstWords.count <= maxLevel1Words {
+            if firstWords.count >= minLevel1Words, firstWords.count <= maxLevel1Words {
                 chosen = first
             } else {
                 chosen = cohesiveGroundedFallback(for: context)
@@ -460,5 +558,51 @@ public enum EvaluationConflictGuard {
             }
         }
         return allowed
+    }
+
+    private static func ownedPieceSquaresWithPV(context: GroundedHintContext) -> (white: Set<String>, black: Set<String>) {
+        var white: Set<String> = []
+        var black: Set<String> = []
+        guard let startPos = Position(fen: context.analysis.fen) else {
+            return (white, black)
+        }
+
+        func record(_ position: Position) {
+            for piece in position.pieces {
+                let key = "\(piece.kind.description.lowercased()) on \(piece.square.notation)"
+                if piece.color == .white {
+                    white.insert(key)
+                } else {
+                    black.insert(key)
+                }
+            }
+        }
+
+        record(startPos)
+
+        if let bestMove = Move(san: context.analysis.bestMoveSAN, position: startPos) {
+            var afterBest = Board(position: startPos)
+            if let executed = afterBest.move(pieceAt: bestMove.start, to: bestMove.end) {
+                if case .promotion = afterBest.state, let promoted = bestMove.promotedPiece {
+                    _ = afterBest.completePromotion(of: executed, to: promoted.kind)
+                }
+                record(afterBest.position)
+            }
+        }
+
+        var pvBoard = Board(position: startPos)
+        for uci in context.analysis.principalVariationUCI.prefix(4) {
+            guard let parsed = EngineLANParser.parse(move: uci, for: pvBoard.position.sideToMove, in: pvBoard.position),
+                  let executed = pvBoard.move(pieceAt: parsed.start, to: parsed.end)
+            else {
+                break
+            }
+            if case .promotion = pvBoard.state, let promoted = parsed.promotedPiece {
+                _ = pvBoard.completePromotion(of: executed, to: promoted.kind)
+            }
+            record(pvBoard.position)
+        }
+
+        return (white, black)
     }
 }

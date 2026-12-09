@@ -72,6 +72,7 @@ public enum FeatureExtractor {
         var motifs: [String] = []
         var strategicMoveEffects: [String] = []
         var moveTriggeredCards: [String] = []
+        var move2DDelta: Move2DDelta?
 
         var postMoveBoard: Board?
         var parsedMove: Move?
@@ -224,6 +225,75 @@ public enum FeatureExtractor {
                         moveTriggeredCards.append("endgame_king_activation")
                     }
                 }
+
+                // Exact 2D Move Delta (before vs after the move)
+                let preAttackSet = Set(attacksFromSquare(move.start, pieceKind: move.piece.kind, color: sideColor, in: position))
+                let postAttackSet = Set(postAttacks)
+
+                var newlyAttackedEnemies: [String] = []
+                var newlyAttackedEnemySquares: [String] = []
+                var newlyDefendedFriendlies: [String] = []
+                for sq in postAttacks where !preAttackSet.contains(sq) {
+                    if let target = nextBoard.position.piece(at: sq) {
+                        if target.color == enemyColor {
+                            newlyAttackedEnemies.append("\(enemyLabel) \(target.kind.description.lowercased()) on \(sq.notation)")
+                            newlyAttackedEnemySquares.append(sq.notation)
+                        } else if target.kind != .king {
+                            newlyDefendedFriendlies.append("\(sideLabel) \(target.kind.description.lowercased()) on \(sq.notation)")
+                        }
+                    }
+                }
+
+                let postFileAnalysis = analyzeFiles(in: nextBoard.position)
+                let preOpenAndSemi = Set(fileAnalysis.openFiles + (sideColor == .white ? fileAnalysis.whiteSemiOpen : fileAnalysis.blackSemiOpen))
+                let postOpenAndSemi = Set(postFileAnalysis.openFiles + (sideColor == .white ? postFileAnalysis.whiteSemiOpen : postFileAnalysis.blackSemiOpen))
+                let openedFiles = Array(postOpenAndSemi.subtracting(preOpenAndSemi)).sorted()
+
+                var concepts: [String] = []
+                if recIsCheckmate {
+                    concepts.append("Forcing checkmate")
+                } else if recIsCastling {
+                    concepts.append("King safety & rook activation via castling")
+                }
+                if !recForkTargets.isEmpty {
+                    concepts.append("Double attack / fork")
+                }
+                if recCreatesPin != nil {
+                    concepts.append("Creating a tactical pin")
+                }
+                if recBreaksPin {
+                    concepts.append("Breaking an opponent's pin")
+                }
+                if !openedFiles.isEmpty {
+                    concepts.append("Opening the \(openedFiles.joined(separator: "/")) file for heavy pieces")
+                }
+                if recCaptures != nil, move.piece.kind == .pawn {
+                    concepts.append("Resolving central pawn tension and opening lines")
+                }
+                if let primaryNonPawnTarget = newlyAttackedEnemies.first(where: { !$0.contains("pawn") }) {
+                    concepts.append("Challenging an active opposing piece (\(primaryNonPawnTarget))")
+                }
+                if postAttackSet.count >= preAttackSet.count + 2 {
+                    concepts.append("Rerouting \(pieceLabel) from \(move.start.notation) to expand scope (\(preAttackSet.count) -> \(postAttackSet.count) squares)")
+                }
+                for effect in strategicMoveEffects {
+                    concepts.append(effect)
+                }
+                var seenConcepts = Set<String>()
+                let uniqueConcepts = concepts.filter { seenConcepts.insert($0).inserted }
+
+                move2DDelta = Move2DDelta(
+                    pieceKind: pieceLabel,
+                    originSquare: move.start.notation,
+                    destinationSquare: move.end.notation,
+                    newlyAttackedEnemies: newlyAttackedEnemies,
+                    newlyAttackedEnemySquares: newlyAttackedEnemySquares,
+                    newlyDefendedFriendlies: newlyDefendedFriendlies,
+                    mobilityBefore: preAttackSet.count,
+                    mobilityAfter: postAttackSet.count,
+                    openedFiles: openedFiles,
+                    moveVerifiedConcepts: uniqueConcepts
+                )
             }
 
             if ["d4", "d5", "e4", "e5"].contains(move.end.notation) && !recIsCastling {
@@ -242,27 +312,27 @@ public enum FeatureExtractor {
             // Build a move-free coaching focus cue using concrete piece + origin square notation so L1 -> L2 -> L3 share one cohesive thread.
             let pieceRef = "your \(pieceLabel) on \(move.start.notation)"
             if recIsCheckmate {
-                nudgeFocusCue = "delivering a decisive mating attack with \(pieceRef)"
+                nudgeFocusCue = "delivering a mating attack with \(pieceRef)"
             } else if recIsCastling {
-                nudgeFocusCue = "castling your king on \(move.start.notation) to safety and connecting your rooks"
+                nudgeFocusCue = "castling your king on \(move.start.notation) to safety"
             } else if !recForkTargets.isEmpty {
-                nudgeFocusCue = "using \(pieceRef) to create a double attack against \(recForkTargets.joined(separator: " and "))"
+                nudgeFocusCue = "using \(pieceRef) to create a double attack"
             } else if let newPin = recCreatesPin {
-                nudgeFocusCue = "using \(pieceRef) to line up a \(newPin.lineDirection) pin against the \(newPin.pinnedPiece) on \(newPin.pinnedSquare)"
+                nudgeFocusCue = "using \(pieceRef) to pin the opponent's \(newPin.pinnedPiece) on \(newPin.pinnedSquare)"
             } else if recBreaksPin {
                 nudgeFocusCue = "relieving the pin by moving \(pieceRef)"
             } else if let capture = recCaptures {
-                nudgeFocusCue = "using \(pieceRef) to resolve tension (\(capture))"
+                nudgeFocusCue = "resolving tension with \(pieceRef) (\(capture))"
             } else if [.knight, .bishop].contains(move.piece.kind) && (move.start.rank.value == 1 || move.start.rank.value == 8) {
-                nudgeFocusCue = "developing \(pieceRef) onto an active square outside the pawn structure"
+                nudgeFocusCue = "developing \(pieceRef) to an active square"
             } else if ["d4", "d5", "e4", "e5"].contains(move.end.notation) && move.piece.kind == .pawn {
                 nudgeFocusCue = "advancing \(pieceRef) to claim central space"
             } else if move.piece.kind == .rook && strategicMoveEffects.contains(where: { $0.contains("file") || $0.contains("rank") }) {
-                nudgeFocusCue = "activating \(pieceRef) onto an open or half-open line"
+                nudgeFocusCue = "activating \(pieceRef) onto an open line"
             } else if phase == .endgame && move.piece.kind == .king {
-                nudgeFocusCue = "activating \(pieceRef) toward the center for the endgame"
+                nudgeFocusCue = "activating \(pieceRef) toward the center"
             } else {
-                nudgeFocusCue = "improving \(pieceRef) to a more active, coordinated square"
+                nudgeFocusCue = "improving \(pieceRef) to a more active square"
             }
         }
 
@@ -363,8 +433,110 @@ public enum FeatureExtractor {
             tacticalMotifs: uniqueMotifs,
             imbalances: imbalances,
             matchedPlaybookCardIDs: matchedCardIDs,
-            recommendedMoveCardIDs: uniqueMoveCards
+            recommendedMoveCardIDs: uniqueMoveCards,
+            move2DDelta: move2DDelta
         )
+    }
+
+    /// Translates a UCI principal variation into concrete plain-English steps so small LLMs never misread SAN.
+    public static func describePrincipalVariation(
+        fen: String,
+        pvUCI: [String],
+        maxPlies: Int = 4
+    ) -> [String] {
+        guard let startPos = Position(fen: fen) else { return [] }
+        var board = Board(position: startPos)
+        var steps: [String] = []
+
+        for uci in pvUCI.prefix(maxPlies) {
+            let mover = board.position.sideToMove
+            let moverLabel = mover == .white ? "White" : "Black"
+            guard let parsed = EngineLANParser.parse(move: uci, for: mover, in: board.position),
+                  let movingPiece = board.position.piece(at: parsed.start)
+            else {
+                break
+            }
+            let captured = board.position.piece(at: parsed.end)
+            guard var executed = board.move(pieceAt: parsed.start, to: parsed.end) else {
+                break
+            }
+            if case .promotion = board.state, let promoted = parsed.promotedPiece {
+                executed = board.completePromotion(of: executed, to: promoted.kind)
+            }
+
+            let kindName = movingPiece.kind.description.lowercased()
+            if case .castle = executed.result {
+                steps.append("\(moverLabel) plays \(executed.san) (castles king \(parsed.start.notation)->\(parsed.end.notation))")
+            } else if let cap = captured {
+                steps.append("\(moverLabel) plays \(executed.san) (\(kindName) \(parsed.start.notation) captures \(cap.kind.description.lowercased()) on \(parsed.end.notation))")
+            } else {
+                steps.append("\(moverLabel) plays \(executed.san) (\(kindName) \(parsed.start.notation)->\(parsed.end.notation))")
+            }
+        }
+        return steps
+    }
+
+    /// Builds visual board highlights and arrows matching each graduated hint level without spoiling higher levels.
+    public static func buildBoardOverlay(
+        for level: HintLevel,
+        features: PositionFeatures,
+        opponentThreat: OpponentThreat?,
+        pvUCI: [String]
+    ) -> HintBoardOverlay {
+        var highlights: [BoardSquareHighlight] = []
+        var arrows: [BoardArrowOverlay] = []
+
+        if let threat = opponentThreat {
+            highlights.append(BoardSquareHighlight(square: threat.toSquare, role: .threat))
+        }
+
+        switch level {
+        case .nudge:
+            if let origin = features.recommendedMoveOriginSquare {
+                highlights.append(BoardSquareHighlight(square: origin, role: .focusPiece))
+            }
+
+        case .idea:
+            if let origin = features.recommendedMoveOriginSquare {
+                highlights.append(BoardSquareHighlight(square: origin, role: .focusPiece))
+            }
+            let dest = features.recommendedMoveDestinationSquare
+            var targetSquares: [String] = []
+            if let delta = features.move2DDelta {
+                targetSquares.append(contentsOf: delta.newlyAttackedEnemySquares)
+            }
+            targetSquares.append(contentsOf: features.recommendedMoveControlledCentralSquares)
+
+            var seen = Set<String>()
+            for sq in targetSquares where sq != dest && seen.insert(sq).inserted {
+                highlights.append(BoardSquareHighlight(square: sq, role: .imbalanceTarget))
+                if seen.count >= 3 { break }
+            }
+
+        case .reveal:
+            if let origin = features.recommendedMoveOriginSquare,
+               let dest = features.recommendedMoveDestinationSquare
+            {
+                arrows.append(BoardArrowOverlay(fromSquare: origin, toSquare: dest, role: .primaryMove))
+            }
+            if let delta = features.move2DDelta {
+                for sq in delta.newlyAttackedEnemySquares.prefix(3) {
+                    highlights.append(BoardSquareHighlight(square: sq, role: .imbalanceTarget))
+                }
+            }
+            if pvUCI.count >= 2 {
+                let reply = pvUCI[1]
+                if reply.count >= 4 {
+                    let from = String(reply.prefix(2))
+                    let to = String(reply.dropFirst(2).prefix(2))
+                    if from != to {
+                        arrows.append(BoardArrowOverlay(fromSquare: from, toSquare: to, role: .followUp))
+                    }
+                }
+            }
+        }
+
+        return HintBoardOverlay(highlights: highlights, arrows: arrows)
     }
 
     // MARK: - Material

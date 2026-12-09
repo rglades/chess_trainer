@@ -154,4 +154,56 @@ final class EvaluationConflictGuardTests: XCTestCase {
         XCTAssertTrue(validated.text.contains("knight on g1"))
         XCTAssertFalse(validated.text.lowercased().contains("in question"))
     }
+
+    func testRejectsWrongColorOwnershipAndLevel1Fragments() {
+        // Exact Chigorin board: Black's bishop on g4 pins White's knight on f3 to queen on d1; White's best move is O-O or Be2.
+        let fen = "rnbqk2r/1p2pp1p/p1p2p2/8/3P2b1/3B1N2/PPP2PPP/RNBQK2R w KQkq - 0 7"
+        let position = Position(fen: fen)!
+        let features = FeatureExtractor.extract(position: position, recommendedMoveSAN: "O-O")
+        let analysis = EngineAnalysis(
+            fen: fen,
+            bestMoveUCI: "e1g1",
+            bestMoveSAN: "O-O",
+            evaluation: .centipawns(40),
+            principalVariationUCI: ["e1g1", "b8d7"],
+            principalVariationSAN: ["O-O", "Nd7"],
+            depth: 14
+        )
+        let context = GroundedHintContext(analysis: analysis, features: features, sideToMove: .white, level: .nudge)
+
+        let wrongOwnership = "Your bishop on g4."
+        let violations = EvaluationConflictGuard.auditFactualAccuracy(explanation: wrongOwnership, context: context)
+        XCTAssertTrue(violations.contains(where: { $0.contains("Wrong piece ownership") }))
+
+        let validated = EvaluationConflictGuard.validate(explanation: wrongOwnership, context: context)
+        XCTAssertTrue(validated.wasOverriddenByGuard)
+        XCTAssertFalse(validated.text.lowercased().contains("bishop on g4"))
+        XCTAssertTrue(validated.text.contains("king on e1"))
+
+        let wrongOpponent = "Try targeting the opponent's rook on a1."
+        let oppViolations = EvaluationConflictGuard.auditFactualAccuracy(explanation: wrongOpponent, context: context)
+        XCTAssertTrue(oppViolations.contains(where: { $0.contains("Wrong piece ownership") }))
+    }
+
+    func testRejectsImpossible2DChessGeometry() {
+        let context = makeContext(eval: .centipawns(30), level: .idea, bestMoveSAN: "Nf3")
+
+        let fakeFile = EvaluationConflictGuard.auditFactualAccuracy(
+            explanation: "Your knight on g1 should pressure the e8 file.",
+            context: context
+        )
+        XCTAssertTrue(fakeFile.contains(where: { $0.contains("Invalid chess geometry") }))
+
+        let knightBlocked = EvaluationConflictGuard.auditFactualAccuracy(
+            explanation: "Your knight on g1 is blocked by the pawn on e2.",
+            context: context
+        )
+        XCTAssertTrue(knightBlocked.contains(where: { $0.contains("knights jump") }))
+
+        let knightDiagonal = EvaluationConflictGuard.auditFactualAccuracy(
+            explanation: "Your knight on g1 can engage a diagonal.",
+            context: context
+        )
+        XCTAssertTrue(knightDiagonal.contains(where: { $0.contains("diagonals") }))
+    }
 }

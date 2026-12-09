@@ -388,9 +388,9 @@ struct TestRunner {
             try expectEqual(lvl3, .reveal)
             try expectEqual(revealMove, "Nf3")
 
-            // 1 post-opponent-move eval + 1 depth-14 hint analysis (reused across L1 -> L2 -> L3).
+            // 1 post-opponent-move eval + 1 depth-14 hint analysis + 1 depth-8 opponent threat probe (reused across L1 -> L2 -> L3).
             let calls = await engine.analyzeCallCount
-            try expectEqual(calls, 2)
+            try expectEqual(calls, 3)
 
             await MainActor.run {
                 controller.undoMove()

@@ -183,6 +183,44 @@ public struct StrategicImbalances: Sendable, Equatable {
     }
 }
 
+/// Exact 2D board difference produced by the recommended move.
+public struct Move2DDelta: Sendable, Equatable {
+    public let pieceKind: String
+    public let originSquare: String
+    public let destinationSquare: String
+    public let newlyAttackedEnemies: [String]
+    public let newlyAttackedEnemySquares: [String]
+    public let newlyDefendedFriendlies: [String]
+    public let mobilityBefore: Int
+    public let mobilityAfter: Int
+    public let openedFiles: [String]
+    public let moveVerifiedConcepts: [String]
+
+    public init(
+        pieceKind: String,
+        originSquare: String,
+        destinationSquare: String,
+        newlyAttackedEnemies: [String] = [],
+        newlyAttackedEnemySquares: [String] = [],
+        newlyDefendedFriendlies: [String] = [],
+        mobilityBefore: Int = 0,
+        mobilityAfter: Int = 0,
+        openedFiles: [String] = [],
+        moveVerifiedConcepts: [String] = []
+    ) {
+        self.pieceKind = pieceKind
+        self.originSquare = originSquare
+        self.destinationSquare = destinationSquare
+        self.newlyAttackedEnemies = newlyAttackedEnemies
+        self.newlyAttackedEnemySquares = newlyAttackedEnemySquares
+        self.newlyDefendedFriendlies = newlyDefendedFriendlies
+        self.mobilityBefore = mobilityBefore
+        self.mobilityAfter = mobilityAfter
+        self.openedFiles = openedFiles
+        self.moveVerifiedConcepts = moveVerifiedConcepts
+    }
+}
+
 /// Grounded, deterministic summary of chess features extracted from a position and engine move.
 public struct PositionFeatures: Sendable, Equatable {
     public let sideToMove: String
@@ -215,6 +253,7 @@ public struct PositionFeatures: Sendable, Equatable {
     public let imbalances: StrategicImbalances
     public let matchedPlaybookCardIDs: [String]
     public let recommendedMoveCardIDs: [String]
+    public let move2DDelta: Move2DDelta?
 
     public init(
         sideToMove: String,
@@ -246,7 +285,8 @@ public struct PositionFeatures: Sendable, Equatable {
         tacticalMotifs: [String],
         imbalances: StrategicImbalances = StrategicImbalances(),
         matchedPlaybookCardIDs: [String] = [],
-        recommendedMoveCardIDs: [String] = []
+        recommendedMoveCardIDs: [String] = [],
+        move2DDelta: Move2DDelta? = nil
     ) {
         self.sideToMove = sideToMove
         self.materialBalanceWhite = materialBalanceWhite
@@ -278,6 +318,7 @@ public struct PositionFeatures: Sendable, Equatable {
         self.imbalances = imbalances
         self.matchedPlaybookCardIDs = matchedPlaybookCardIDs
         self.recommendedMoveCardIDs = recommendedMoveCardIDs
+        self.move2DDelta = move2DDelta
     }
 
     /// Renders a crisp, deterministic plain-text fact sheet for the LLM prompt.

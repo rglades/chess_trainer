@@ -104,63 +104,41 @@ public final class FoundationModelsHintService: HintExplaining, @unchecked Senda
                 tools: [],
                 instructions: instructions
             )
-            var candidate = try await respondStructured(session: session, prompt: prompt, level: context.level)
+            var candidate = try await respondStructured(session: session, model: model, prompt: prompt, level: context.level)
             let issues = EvaluationConflictGuard.detectRetryableIssues(explanation: candidate, context: context)
             if !issues.isEmpty {
-                let extraReminder: String = switch context.level {
-                case .nudge:
-                    " Reply with ONLY ONE short sentence (8 to 15 words) naming the piece on its current square, without revealing \(context.analysis.bestMoveSAN)."
-                case .idea:
-                    " Keep concrete piece and square notation, include a guiding question, and do NOT reveal \(context.analysis.bestMoveSAN)."
-                case .reveal:
-                    " Explicitly name \(context.analysis.bestMoveSAN) and use ONLY verified facts from the prompt."
-                }
-                let correctionPrompt = """
-                Your draft had accuracy or coaching issues: \(issues.joined(separator: "; ")).
-                Rewrite the Level \(context.level.rawValue) hint in plain text using ONLY verified facts from the prompt.\(extraReminder)
-                """
-                candidate = try await respondStructured(session: session, prompt: correctionPrompt, level: context.level)
+                let correctionPrompt = correctionPromptText(for: context, issues: issues)
+                candidate = try await respondStructured(session: session, model: model, prompt: correctionPrompt, level: context.level)
             }
             return EvaluationConflictGuard.validate(
                 explanation: candidate,
                 context: context
             )
         } catch is LanguageModelSession.GenerationError {
-            // Fall back to an unconstrained short response on generation/schema/guardrail errors.
-            do {
-                let simpleSession = LanguageModelSession(
+            return await fallbackPlainOrDeterministic(
+                model: model,
+                instructions: instructions,
+                prompt: prompt,
+                context: context
+            )
+        } catch {
+            if #available(iOS 27.0, macOS 27.0, *), error is LanguageModelError {
+                return await fallbackPlainOrDeterministic(
                     model: model,
-                    instructions: instructions
-                )
-                let options = GenerationOptions(
-                    samplingMode: nil,
-                    temperature: 0.2,
-                    maximumResponseTokens: maxResponseTokens(for: context.level)
-                )
-                let response = try await simpleSession.respond(to: prompt, options: options)
-                return EvaluationConflictGuard.validate(
-                    explanation: response.content,
+                    instructions: instructions,
+                    prompt: prompt,
                     context: context
                 )
-            } catch is LanguageModelSession.GenerationError {
-                let fallbackText = deterministicFallback(for: context)
-                return EvaluationConflictGuard.validate(
-                    explanation: fallbackText,
-                    context: context,
-                    fallbackNotice: "AI model unavailable for this position — showing basic board hint."
+            }
+            if error.localizedDescription.localizedCaseInsensitiveContains("capability") {
+                return await fallbackPlainOrDeterministic(
+                    model: model,
+                    instructions: instructions,
+                    prompt: prompt,
+                    context: context
                 )
             }
-        } catch {
-            // On iOS Simulator or devices whose on-device model assets aren't downloaded yet
-            // (e.g., com.apple.UnifiedAssetFramework Code=5000), fall back to a grounded hint
-            // and notify the user that the AI model is disconnected.
-            let nsError = error as NSError
-            let description = error.localizedDescription
-            let isAssetError = nsError.domain.contains("UnifiedAssetFramework")
-                || description.contains("UnifiedAssetFramework")
-                || description.contains("Model Catalog")
-                || description.contains("underlying assets")
-            if isAssetError {
+            if isAssetUnavailableError(error) {
                 return EvaluationConflictGuard.validate(
                     explanation: deterministicFallback(for: context),
                     context: context,
@@ -213,71 +191,138 @@ public final class FoundationModelsHintService: HintExplaining, @unchecked Senda
         }
     }
 
+    private func correctionPromptText(for context: GroundedHintContext, issues: [String]) -> String {
+        let extraReminder: String = switch context.level {
+        case .nudge:
+            " Reply with ONLY ONE short sentence (8 to 15 words) naming the piece on its current square, without revealing \(context.analysis.bestMoveSAN)."
+        case .idea:
+            " Keep concrete piece and square notation, include a guiding question, and do NOT reveal \(context.analysis.bestMoveSAN)."
+        case .reveal:
+            " Explicitly name \(context.analysis.bestMoveSAN) and use ONLY verified facts from the prompt."
+        }
+        return """
+        Your draft had accuracy or coaching issues: \(issues.joined(separator: "; ")).
+        Rewrite the Level \(context.level.rawValue) hint in plain text using ONLY verified facts from the prompt.\(extraReminder)
+        """
+    }
+
+    private func isAssetUnavailableError(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        let description = error.localizedDescription
+        return nsError.domain.contains("UnifiedAssetFramework")
+            || description.contains("UnifiedAssetFramework")
+            || description.contains("Model Catalog")
+            || description.contains("underlying assets")
+    }
+
+    private func fallbackPlainOrDeterministic(
+        model: SystemLanguageModel,
+        instructions: String,
+        prompt: String,
+        context: GroundedHintContext
+    ) async -> GraduatedHint {
+        do {
+            let simpleSession = LanguageModelSession(
+                model: model,
+                instructions: instructions
+            )
+            let options = GenerationOptions(
+                samplingMode: nil,
+                temperature: 0.2,
+                maximumResponseTokens: maxResponseTokens(for: context.level)
+            )
+            var candidate = try await simpleSession.respond(to: prompt, options: options).content
+            let issues = EvaluationConflictGuard.detectRetryableIssues(explanation: candidate, context: context)
+            if !issues.isEmpty {
+                let correctionPrompt = correctionPromptText(for: context, issues: issues)
+                candidate = try await simpleSession.respond(to: correctionPrompt, options: options).content
+            }
+            return EvaluationConflictGuard.validate(
+                explanation: candidate,
+                context: context
+            )
+        } catch {
+            let notice = isAssetUnavailableError(error)
+                ? "Apple Intelligence model disconnected — showing basic board hint."
+                : "AI model unavailable for this position — showing basic board hint."
+            return EvaluationConflictGuard.validate(
+                explanation: deterministicFallback(for: context),
+                context: context,
+                fallbackNotice: notice
+            )
+        }
+    }
+
     private func respondStructured(
         session: LanguageModelSession,
+        model: SystemLanguageModel,
         prompt: String,
         level: HintLevel
     ) async throws -> String {
         let maxTokens = maxResponseTokens(for: level)
-        if #available(iOS 27.0, macOS 27.0, *) {
-            let options = GenerationOptions(
-                samplingMode: nil,
-                temperature: 0.2,
-                maximumResponseTokens: maxTokens,
-                toolCallingMode: .disallowed
-            )
-            let reasoning: ContextOptions.ReasoningLevel = (level == .nudge) ? .light : .moderate
-            let contextOptions = ContextOptions(includeSchemaInPrompt: true, reasoningLevel: reasoning)
+        let options = GenerationOptions(
+            samplingMode: nil,
+            temperature: 0.2,
+            maximumResponseTokens: maxTokens
+        )
 
-            switch level {
-            case .nudge:
-                return try await session.respond(
-                    to: prompt,
-                    generating: OnDeviceNudgeHint.self,
-                    options: options,
-                    contextOptions: contextOptions
-                ).content.assembledText
-            case .idea:
-                return try await session.respond(
-                    to: prompt,
-                    generating: OnDeviceIdeaHint.self,
-                    options: options,
-                    contextOptions: contextOptions
-                ).content.assembledText
-            case .reveal:
-                return try await session.respond(
-                    to: prompt,
-                    generating: OnDeviceRevealHint.self,
-                    options: options,
-                    contextOptions: contextOptions
-                ).content.assembledText
+        if #available(iOS 27.0, macOS 27.0, *) {
+            let supportsGuided = model.capabilities.contains(.guidedGeneration)
+            let supportsReasoning = model.capabilities.contains(.reasoning)
+
+            if !supportsGuided {
+                return try await session.respond(to: prompt, options: options).content
             }
-        } else {
-            let options = GenerationOptions(
-                samplingMode: nil,
-                temperature: 0.2,
-                maximumResponseTokens: maxTokens
-            )
-            switch level {
-            case .nudge:
-                return try await session.respond(
-                    to: prompt,
-                    generating: OnDeviceNudgeHint.self,
-                    options: options
-                ).content.assembledText
-            case .idea:
-                return try await session.respond(
-                    to: prompt,
-                    generating: OnDeviceIdeaHint.self,
-                    options: options
-                ).content.assembledText
-            case .reveal:
-                return try await session.respond(
-                    to: prompt,
-                    generating: OnDeviceRevealHint.self,
-                    options: options
-                ).content.assembledText
+
+            if supportsReasoning {
+                let reasoning: ContextOptions.ReasoningLevel = (level == .nudge) ? .light : .moderate
+                let contextOptions = ContextOptions(includeSchemaInPrompt: true, reasoningLevel: reasoning)
+
+                switch level {
+                case .nudge:
+                    return try await session.respond(
+                        to: prompt,
+                        generating: OnDeviceNudgeHint.self,
+                        options: options,
+                        contextOptions: contextOptions
+                    ).content.assembledText
+                case .idea:
+                    return try await session.respond(
+                        to: prompt,
+                        generating: OnDeviceIdeaHint.self,
+                        options: options,
+                        contextOptions: contextOptions
+                    ).content.assembledText
+                case .reveal:
+                    return try await session.respond(
+                        to: prompt,
+                        generating: OnDeviceRevealHint.self,
+                        options: options,
+                        contextOptions: contextOptions
+                    ).content.assembledText
+                }
             }
+        }
+
+        switch level {
+        case .nudge:
+            return try await session.respond(
+                to: prompt,
+                generating: OnDeviceNudgeHint.self,
+                options: options
+            ).content.assembledText
+        case .idea:
+            return try await session.respond(
+                to: prompt,
+                generating: OnDeviceIdeaHint.self,
+                options: options
+            ).content.assembledText
+        case .reveal:
+            return try await session.respond(
+                to: prompt,
+                generating: OnDeviceRevealHint.self,
+                options: options
+            ).content.assembledText
         }
     }
 }

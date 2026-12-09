@@ -10,7 +10,10 @@ struct MoveHistoryView: View {
     @State private var isHintCollapsed = false
 
     private var isHintExpanded: Bool {
-        controller.isHintAvailable && controller.currentHint != nil && !isHintCollapsed
+        let canShow = controller.isReviewingHistory
+            ? (controller.displayedHint != nil)
+            : (controller.shouldShowHintsUI && controller.currentHint != nil)
+        return canShow && !isHintCollapsed
     }
 
     var body: some View {
@@ -18,23 +21,52 @@ struct MoveHistoryView: View {
             // Status & Opening Banner
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Text(controller.statusMessage)
-                        .font(.headline)
-                        .accessibilityIdentifier("statusMessageLabel")
-                        .accessibilityValue(
-                            ProcessInfo.processInfo.arguments.contains("-UITesting")
-                                ? controller.legalMovesUCI.joined(separator: ",")
-                                : ""
-                        )
+                    if let reviewPly = controller.reviewPlyIndex {
+                        Text(reviewPly == 0 ? "Reviewing Starting Position" : "Reviewing Move \(reviewPly)")
+                            .font(.headline)
+                            .foregroundStyle(.orange)
+                    } else {
+                        Text(controller.statusMessage)
+                            .font(.headline)
+                            .accessibilityIdentifier("statusMessageLabel")
+                            .accessibilityValue(
+                                ProcessInfo.processInfo.arguments.contains("-UITesting")
+                                    ? controller.legalMovesUCI.joined(separator: ",")
+                                    : ""
+                            )
+                    }
                     Spacer()
-                    if controller.isEngineThinking {
+                    if controller.isReviewingHistory {
+                        HStack(spacing: 6) {
+                            Button {
+                                controller.stepReview(delta: -1)
+                            } label: {
+                                Image(systemName: "chevron.left")
+                            }
+                            .disabled(!controller.canStepReviewBackward)
+
+                            Button {
+                                controller.stepReview(delta: 1)
+                            } label: {
+                                Image(systemName: "chevron.right")
+                            }
+                            .disabled(!controller.canStepReviewForward)
+
+                            Button("Live") {
+                                controller.exitReviewMode()
+                            }
+                            .font(.caption.weight(.semibold))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    } else if controller.isEngineThinking {
                         ProgressView()
                             .controlSize(.small)
                     }
                 }
 
                 HStack {
-                    Text(controller.currentOpening?.displayTitle ?? "Starting Position")
+                    Text(controller.displayedOpening?.displayTitle ?? "Starting Position")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -46,11 +78,11 @@ struct MoveHistoryView: View {
 
             Divider()
 
-            // Balance Meter + Move List (temporarily tucked away on compact portrait while a hint is expanded so the hint fills the bottom half cleanly)
-            if isWideLayout || !isHintExpanded {
+            // Balance Meter + Move List (kept visible during history review so user can tap across moves)
+            if isWideLayout || controller.isReviewingHistory || !isHintExpanded {
                 HStack(alignment: .top, spacing: 10) {
                     EvalBarView(
-                        evaluation: controller.currentEvaluation,
+                        evaluation: controller.displayedEvaluation,
                         isFlipped: controller.isFlipped
                     )
 
@@ -148,18 +180,42 @@ struct MoveHistoryView: View {
 
     @ViewBuilder
     private func moveCell(_ record: MoveRecord) -> some View {
-        HStack(spacing: 4) {
-            Text(record.san)
-                .font(.callout.monospaced())
-            if let eval = record.evaluation {
-                Text(eval.shortDisplayString)
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(evalColor(for: eval))
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 1)
-                    .background(Color.secondary.opacity(0.14), in: RoundedRectangle(cornerRadius: 4))
+        let targetPly = record.id + 1
+        let isSelected = controller.reviewPlyIndex == targetPly
+        Button {
+            if isSelected {
+                controller.exitReviewMode()
+            } else {
+                controller.selectReviewPly(targetPly)
             }
+        } label: {
+            HStack(spacing: 4) {
+                Text(record.san)
+                    .font(.callout.monospaced())
+                if record.hasSavedHints {
+                    Image(systemName: "lightbulb.fill")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.yellow)
+                }
+                if let eval = record.evaluation {
+                    Text(eval.shortDisplayString)
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(evalColor(for: eval))
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(Color.secondary.opacity(0.14), in: RoundedRectangle(cornerRadius: 4))
+                }
+            }
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(
+                isSelected ? Color.accentColor.opacity(0.22) : Color.clear,
+                in: RoundedRectangle(cornerRadius: 5)
+            )
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("moveCell_\(targetPly)")
     }
 
     private func evalColor(for eval: EngineEvaluation) -> Color {
