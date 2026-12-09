@@ -9,23 +9,26 @@ public struct CoachingPreferences: Codable, Sendable, Equatable {
     public var level2Enabled: Bool
     public var level3Enabled: Bool
     public var showBoardOverlays: Bool
+    public var zenMode: Bool
 
     public init(
         hintsEnabled: Bool = true,
         level1Enabled: Bool = true,
         level2Enabled: Bool = true,
         level3Enabled: Bool = true,
-        showBoardOverlays: Bool = true
+        showBoardOverlays: Bool = true,
+        zenMode: Bool = false
     ) {
         self.hintsEnabled = hintsEnabled
         self.level1Enabled = level1Enabled
         self.level2Enabled = level2Enabled
         self.level3Enabled = level3Enabled
         self.showBoardOverlays = showBoardOverlays
+        self.zenMode = zenMode
     }
 
     private enum CodingKeys: String, CodingKey {
-        case hintsEnabled, level1Enabled, level2Enabled, level3Enabled, showBoardOverlays
+        case hintsEnabled, level1Enabled, level2Enabled, level3Enabled, showBoardOverlays, zenMode
     }
 
     public init(from decoder: Decoder) throws {
@@ -35,10 +38,11 @@ public struct CoachingPreferences: Codable, Sendable, Equatable {
         self.level2Enabled = try container.decodeIfPresent(Bool.self, forKey: .level2Enabled) ?? true
         self.level3Enabled = try container.decodeIfPresent(Bool.self, forKey: .level3Enabled) ?? true
         self.showBoardOverlays = try container.decodeIfPresent(Bool.self, forKey: .showBoardOverlays) ?? true
+        self.zenMode = try container.decodeIfPresent(Bool.self, forKey: .zenMode) ?? false
     }
 
     public var enabledHintLevels: [HintLevel] {
-        guard hintsEnabled else { return [] }
+        guard hintsEnabled, !zenMode else { return [] }
         var levels: [HintLevel] = []
         if level1Enabled { levels.append(.nudge) }
         if level2Enabled { levels.append(.idea) }
@@ -47,7 +51,7 @@ public struct CoachingPreferences: Codable, Sendable, Equatable {
     }
 
     public func isLevelEnabled(_ level: HintLevel) -> Bool {
-        guard hintsEnabled else { return false }
+        guard hintsEnabled, !zenMode else { return false }
         switch level {
         case .nudge: return level1Enabled
         case .idea: return level2Enabled

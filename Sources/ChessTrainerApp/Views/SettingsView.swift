@@ -157,15 +157,20 @@ struct SettingsView: View {
     @ViewBuilder
     private var coachingSection: some View {
         Section("Coaching & Hints") {
-            Toggle("Enable Hints", isOn: $coachingPreferences.hintsEnabled)
-                .accessibilityIdentifier("hintsEnabledToggle")
+            Toggle("Zen Mode (Hide Hints & Evals)", isOn: $coachingPreferences.zenMode)
+                .accessibilityIdentifier("zenModeSettingsToggle")
 
-            if coachingPreferences.hintsEnabled {
-                Toggle("Level 1: Hint", isOn: $coachingPreferences.level1Enabled)
-                Toggle("Level 2: Positional", isOn: $coachingPreferences.level2Enabled)
-                Toggle("Level 3: Reveal", isOn: $coachingPreferences.level3Enabled)
-                Toggle("Board Hint Overlays & Arrows", isOn: $coachingPreferences.showBoardOverlays)
-                    .accessibilityIdentifier("boardOverlaysToggle")
+            if !coachingPreferences.zenMode {
+                Toggle("Enable Hints", isOn: $coachingPreferences.hintsEnabled)
+                    .accessibilityIdentifier("hintsEnabledToggle")
+
+                if coachingPreferences.hintsEnabled {
+                    Toggle("Level 1: Hint", isOn: $coachingPreferences.level1Enabled)
+                    Toggle("Level 2: Positional", isOn: $coachingPreferences.level2Enabled)
+                    Toggle("Level 3: Reveal", isOn: $coachingPreferences.level3Enabled)
+                    Toggle("Board Hint Overlays & Arrows", isOn: $coachingPreferences.showBoardOverlays)
+                        .accessibilityIdentifier("boardOverlaysToggle")
+                }
             }
         }
     }

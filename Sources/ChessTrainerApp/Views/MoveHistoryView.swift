@@ -15,6 +15,7 @@ struct MoveHistoryView: View {
     @State private var isHintCollapsed = false
     @State private var isPreparingExternalAI = false
     @State private var copiedFeedback = false
+    @State private var showResignConfirmation = false
 
     private var isHintExpanded: Bool {
         let canShow = controller.isReviewingHistory
@@ -88,10 +89,12 @@ struct MoveHistoryView: View {
             // Balance Meter + Move List (kept visible during history review so user can tap across moves)
             if isWideLayout || controller.isReviewingHistory || !isHintExpanded {
                 HStack(alignment: .top, spacing: 10) {
-                    EvalBarView(
-                        evaluation: controller.displayedEvaluation,
-                        isFlipped: controller.isFlipped
-                    )
+                    if !controller.isZenMode {
+                        EvalBarView(
+                            evaluation: controller.displayedEvaluation,
+                            isFlipped: controller.isFlipped
+                        )
+                    }
 
                     ScrollViewReader { proxy in
                         ScrollView {
@@ -170,37 +173,65 @@ struct MoveHistoryView: View {
                 }
                 .accessibilityIdentifier("settingsButton")
 
-                copyCoachPromptButton
-
                 Spacer()
 
-                Button(role: .destructive) {
-                    controller.resign()
-                } label: {
-                    Text("Resign")
-                }
-                .disabled(controller.isGameOver)
-                .accessibilityIdentifier("resignButton")
+                moreActionsMenu
             }
             .buttonStyle(.bordered)
             .labelStyle(.iconOnly)
         }
+        .alert("Resign Game?", isPresented: $showResignConfirmation) {
+            Button("Resign", role: .destructive) {
+                controller.resign()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Are you sure you want to resign the current game?")
+        }
     }
 
-    private var copyCoachPromptButton: some View {
-        Button {
-            Task { await copyExternalPromptOnly() }
+    private var moreActionsMenu: some View {
+        Menu {
+            Button {
+                controller.toggleZenMode()
+            } label: {
+                Label(
+                    controller.isZenMode ? "Exit Zen Mode" : "Zen Mode",
+                    systemImage: controller.isZenMode ? "leaf.fill" : "leaf"
+                )
+            }
+            .accessibilityIdentifier("zenModeButton")
+
+            Button {
+                Task { await copyExternalPromptOnly() }
+            } label: {
+                Label(
+                    copiedFeedback ? "Copied AI Prompt" : "Copy AI Coaching Prompt",
+                    systemImage: copiedFeedback ? "checkmark" : "doc.on.doc"
+                )
+            }
+            .disabled(isPreparingExternalAI)
+            .accessibilityIdentifier("copyCoachPromptButton")
+
+            Divider()
+
+            Button(role: .destructive) {
+                showResignConfirmation = true
+            } label: {
+                Label("Resign Game", systemImage: "flag")
+            }
+            .disabled(controller.isGameOver)
+            .accessibilityIdentifier("resignButton")
         } label: {
             Label(
-                copiedFeedback ? "Copied Prompt" : "Copy AI Prompt",
+                copiedFeedback ? "Copied Prompt" : "More",
                 systemImage: isPreparingExternalAI
                     ? "hourglass"
-                    : (copiedFeedback ? "checkmark" : "doc.on.doc")
+                    : (copiedFeedback ? "checkmark" : "ellipsis")
             )
         }
-        .disabled(isPreparingExternalAI)
-        .help("Copy AI coaching prompt to clipboard")
-        .accessibilityIdentifier("copyCoachPromptButton")
+        .help("More actions")
+        .accessibilityIdentifier("moreActionsMenu")
     }
 
     private func copyExternalPromptOnly() async {
@@ -243,18 +274,20 @@ struct MoveHistoryView: View {
             HStack(spacing: 4) {
                 Text(record.san)
                     .font(.callout.monospaced())
-                if record.hasSavedHints {
-                    Image(systemName: "lightbulb.fill")
-                        .font(.system(size: 9))
-                        .foregroundStyle(.yellow)
-                }
-                if let eval = record.evaluation {
-                    Text(eval.shortDisplayString)
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(evalColor(for: eval))
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .background(Color.secondary.opacity(0.14), in: RoundedRectangle(cornerRadius: 4))
+                if !controller.isZenMode {
+                    if record.hasSavedHints {
+                        Image(systemName: "lightbulb.fill")
+                            .font(.system(size: 9))
+                            .foregroundStyle(.yellow)
+                    }
+                    if let eval = record.evaluation {
+                        Text(eval.shortDisplayString)
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(evalColor(for: eval))
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Color.secondary.opacity(0.14), in: RoundedRectangle(cornerRadius: 4))
+                    }
                 }
             }
             .padding(.horizontal, 5)

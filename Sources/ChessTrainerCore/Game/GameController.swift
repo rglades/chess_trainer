@@ -231,6 +231,7 @@ public final class GameController {
     }
 
     public var displayedHint: GraduatedHint? {
+        guard !coachingPreferences.zenMode else { return nil }
         if isReviewingHistory {
             let saved = displayedHintsForActivePly
             if let level = reviewSelectedHintLevel,
@@ -244,12 +245,17 @@ public final class GameController {
     }
 
     public var activeBoardOverlay: HintBoardOverlay? {
-        guard coachingPreferences.showBoardOverlays,
+        guard !coachingPreferences.zenMode,
+              coachingPreferences.showBoardOverlays,
               let hint = displayedHint,
               let overlay = hint.boardOverlay,
               !overlay.isEmpty
         else { return nil }
         return overlay
+    }
+
+    public var isZenMode: Bool {
+        coachingPreferences.zenMode
     }
 
     public var shouldShowHintsUI: Bool {
@@ -307,10 +313,16 @@ public final class GameController {
         newDifficulty.save(to: defaults)
     }
 
+    public func toggleZenMode() {
+        var updated = coachingPreferences
+        updated.zenMode.toggle()
+        updateCoachingPreferences(updated)
+    }
+
     public func updateCoachingPreferences(_ newPreferences: CoachingPreferences) {
         coachingPreferences = newPreferences
         newPreferences.save(to: defaults)
-        if !newPreferences.hintsEnabled {
+        if !newPreferences.hintsEnabled || newPreferences.zenMode {
             currentHint = nil
             currentHintLevel = nil
         } else if let active = currentHint, !newPreferences.isLevelEnabled(active.level) {

@@ -194,4 +194,39 @@ final class GameControllerTests: XCTestCase {
         XCTAssertFalse(controller.isReviewingHistory)
         XCTAssertEqual(controller.displayedHint?.level, .nudge)
     }
+
+    func testZenModeHidesHintsAndOverlaysAndPreservesPreferences() async throws {
+        let controller = GameController(
+            engine: MockEngine(),
+            hintService: MockHintService(isModelAvailable: true),
+            openingBook: OpeningBook.shared,
+            coachingPreferences: CoachingPreferences(
+                hintsEnabled: true,
+                level1Enabled: true,
+                level2Enabled: false,
+                level3Enabled: true,
+                showBoardOverlays: true,
+                zenMode: false
+            )
+        )
+
+        XCTAssertTrue(controller.shouldShowHintsUI)
+        XCTAssertFalse(controller.isZenMode)
+
+        await controller.requestNextHint()
+        XCTAssertNotNil(controller.displayedHint)
+
+        controller.toggleZenMode()
+        XCTAssertTrue(controller.isZenMode)
+        XCTAssertFalse(controller.shouldShowHintsUI)
+        XCTAssertNil(controller.displayedHint)
+        XCTAssertNil(controller.activeBoardOverlay)
+
+        controller.toggleZenMode()
+        XCTAssertFalse(controller.isZenMode)
+        XCTAssertTrue(controller.shouldShowHintsUI)
+        XCTAssertTrue(controller.coachingPreferences.hintsEnabled)
+        XCTAssertFalse(controller.coachingPreferences.level2Enabled)
+        XCTAssertTrue(controller.coachingPreferences.showBoardOverlays)
+    }
 }
