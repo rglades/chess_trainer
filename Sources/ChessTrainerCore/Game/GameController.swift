@@ -76,6 +76,7 @@ public final class GameController {
     private var cachedFeatures: PositionFeatures?
     private var cachedOpponentThreat: OpponentThreat?
     private var cachedPlainEnglishPV: [String] = []
+    private var cachedAlternativeComparison: AlternativeComparison?
     private var currentTurnHints: [GraduatedHint] = []
     private var engineTask: Task<Void, Never>?
 
@@ -253,6 +254,10 @@ public final class GameController {
 
     public var shouldShowHintsUI: Bool {
         isHintAvailable && !coachingPreferences.enabledHintLevels.isEmpty
+    }
+
+    public var displayedFEN: String {
+        FENParser.convert(position: displayedPosition)
     }
 
     public var nextHintButtonTitle: String {
@@ -513,12 +518,14 @@ public final class GameController {
             let features: PositionFeatures
             let opponentThreat: OpponentThreat?
             let plainEnglishPV: [String]
+            let alternativeComparison: AlternativeComparison?
 
             if cachedAnalysisFEN == fen, let cachedA = cachedAnalysis, let cachedF = cachedFeatures {
                 analysis = cachedA
                 features = cachedF
                 opponentThreat = cachedOpponentThreat
                 plainEnglishPV = cachedPlainEnglishPV
+                alternativeComparison = cachedAlternativeComparison
             } else {
                 analysis = try await engine.analyze(fen: fen, depth: 14, moveTimeMs: 800)
                 features = FeatureExtractor.extract(
@@ -531,11 +538,21 @@ public final class GameController {
                     fen: fen,
                     pvUCI: analysis.principalVariationUCI
                 )
+                if features.move2DDelta?.isDefensiveRetreat == true {
+                    alternativeComparison = await probeAlternativeComparison(
+                        for: board.position,
+                        bestMoveSAN: analysis.bestMoveSAN,
+                        bestEval: analysis.evaluation
+                    )
+                } else {
+                    alternativeComparison = nil
+                }
                 cachedAnalysisFEN = fen
                 cachedAnalysis = analysis
                 cachedFeatures = features
                 cachedOpponentThreat = opponentThreat
                 cachedPlainEnglishPV = plainEnglishPV
+                cachedAlternativeComparison = alternativeComparison
             }
 
             let context = GroundedHintContext(
@@ -545,7 +562,8 @@ public final class GameController {
                 level: targetLevel,
                 priorHints: currentTurnHints,
                 opponentThreat: opponentThreat,
-                plainEnglishPV: plainEnglishPV
+                plainEnglishPV: plainEnglishPV,
+                alternativeComparison: alternativeComparison
             )
             let hint = try await hintService.generateHint(context: context)
             currentTurnHints.append(hint)
@@ -555,6 +573,63 @@ public final class GameController {
             currentHint = hint
         } catch {
             hintError = error.localizedDescription
+        }
+    }
+
+    // MARK: - External AI Coach Prompt
+
+    public func buildExternalCoachPrompt(question: String? = nil) async -> String {
+        let pos = displayedPosition
+        let fen = displayedFEN
+        let opening = displayedOpening
+        let historySlice = isReviewingHistory
+            ? Array(sanHistory.prefix(reviewPlyIndex ?? 0))
+            : sanHistory
+
+        do {
+            let analysis: EngineAnalysis
+            let features: PositionFeatures
+            let opponentThreat: OpponentThreat?
+            let plainEnglishPV: [String]
+
+            if cachedAnalysisFEN == fen, let cachedA = cachedAnalysis, let cachedF = cachedFeatures {
+                analysis = cachedA
+                features = cachedF
+                opponentThreat = cachedOpponentThreat
+                plainEnglishPV = cachedPlainEnglishPV
+            } else {
+                analysis = try await engine.analyze(fen: fen, depth: 12, moveTimeMs: 600)
+                features = FeatureExtractor.extract(
+                    position: pos,
+                    recommendedMoveSAN: analysis.bestMoveSAN,
+                    opening: opening
+                )
+                opponentThreat = await probeOpponentThreat(for: pos, baselineEval: analysis.evaluation)
+                plainEnglishPV = FeatureExtractor.describePrincipalVariation(
+                    fen: fen,
+                    pvUCI: analysis.principalVariationUCI
+                )
+            }
+
+            return HintPromptBuilder.buildExternalAICoachPrompt(
+                fen: fen,
+                sanHistory: historySlice,
+                sideToMove: pos.sideToMove,
+                analysis: analysis,
+                features: features,
+                opponentThreat: opponentThreat,
+                plainEnglishPV: plainEnglishPV,
+                question: question
+            )
+        } catch {
+            var fallback = "Act as my chess coach for this position.\nPosition (FEN): \(fen)"
+            if !historySlice.isEmpty {
+                fallback += "\nMoves (SAN): \(historySlice.joined(separator: " "))"
+            }
+            if let q = question?.trimmingCharacters(in: .whitespacesAndNewlines), !q.isEmpty {
+                fallback += "\nMy question: \(q)"
+            }
+            return fallback
         }
     }
 
@@ -606,6 +681,51 @@ public final class GameController {
             toSquare: parsed.end.notation,
             description: desc
         )
+    }
+
+    private func probeAlternativeComparison(
+        for position: Position,
+        bestMoveSAN: String,
+        bestEval: EngineEvaluation
+    ) async -> AlternativeComparison? {
+        guard let bestMove = Move(san: bestMoveSAN, position: position) else { return nil }
+        let side = position.sideToMove
+        let fen = FENParser.convert(position: position)
+        let scratch = Board(position: position)
+        let legalDests = scratch.legalMoves(forPieceAt: bestMove.start)
+            .filter { $0 != bestMove.end && position.piece(at: $0) == nil }
+            .sorted { lhs, rhs in
+                // Prefer forward/active squares as the most natural "tempting" alternative (e.g. Bg3 over Ba1).
+                let lScore = side == .white ? lhs.rank.value : (9 - lhs.rank.value)
+                let rScore = side == .white ? rhs.rank.value : (9 - rhs.rank.value)
+                if lScore != rScore { return lScore > rScore }
+                return lhs.file.number > rhs.file.number
+            }
+
+        for altDest in legalDests.prefix(2) {
+            var altBoard = Board(position: position)
+            guard let altMove = altBoard.move(pieceAt: bestMove.start, to: altDest) else { continue }
+            guard let variation = try? await engine.evaluateVariation(fen: fen, moveSAN: altMove.san, depth: 8) else {
+                continue
+            }
+            let bestCP = bestEval.centipawnEquivalent(for: side)
+            let altCP = variation.evaluation.centipawnEquivalent(for: side)
+            let dropCP = bestCP - altCP
+            if dropCP >= 40 {
+                let summary = if let reply = variation.opponentBestReplySAN {
+                    "Tempting alternative \(altMove.san) is weaker because the opponent can reply \(reply)"
+                } else {
+                    "Tempting alternative \(altMove.san) leaves you worse"
+                }
+                return AlternativeComparison(
+                    alternativeSAN: altMove.san,
+                    opponentReplySAN: variation.opponentBestReplySAN,
+                    evalDropCP: dropCP,
+                    summary: summary
+                )
+            }
+        }
+        return nil
     }
 
     // MARK: - Private Move & Engine Execution
@@ -735,6 +855,7 @@ public final class GameController {
         cachedFeatures = nil
         cachedOpponentThreat = nil
         cachedPlainEnglishPV = []
+        cachedAlternativeComparison = nil
         currentTurnHints = []
     }
 

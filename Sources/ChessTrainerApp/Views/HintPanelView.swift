@@ -45,9 +45,12 @@ struct HintPanelView: View {
 
                 if let hint = controller.displayedHint {
                     VStack(alignment: .leading, spacing: 6) {
+                        let savedHints = controller.displayedHintsForActivePly
                         HStack(spacing: 6) {
-                            Text("Level \(hint.level.rawValue): \(hint.level.title)")
+                            Text(savedHints.count > 1 ? "L\(hint.level.rawValue): \(hint.level.title)" : "Level \(hint.level.rawValue): \(hint.level.title)")
                                 .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                                .fixedSize()
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
                                 .background(Color.accentColor.opacity(0.15), in: Capsule())
@@ -57,9 +60,10 @@ struct HintPanelView: View {
                                 Text("Eval \(hint.engineEvalDisplay)")
                                     .font(.caption.monospacedDigit().weight(.semibold))
                                     .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .fixedSize()
                             }
 
-                            let savedHints = controller.displayedHintsForActivePly
                             if savedHints.count > 1 {
                                 HStack(spacing: 4) {
                                     ForEach(savedHints, id: \.level) { saved in
@@ -67,6 +71,8 @@ struct HintPanelView: View {
                                             controller.selectReviewHintLevel(saved.level)
                                         }
                                         .font(.caption2.weight(.semibold))
+                                        .lineLimit(1)
+                                        .fixedSize()
                                         .padding(.horizontal, 6)
                                         .padding(.vertical, 2)
                                         .background(
@@ -78,7 +84,7 @@ struct HintPanelView: View {
                                 }
                             }
 
-                            Spacer()
+                            Spacer(minLength: 4)
 
                             Button {
                                 withAnimation(.easeInOut(duration: 0.2)) {
@@ -90,6 +96,8 @@ struct HintPanelView: View {
                                     Image(systemName: isHintCollapsed ? "chevron.down" : "chevron.up")
                                 }
                                 .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                                .fixedSize()
                                 .foregroundStyle(.secondary)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)

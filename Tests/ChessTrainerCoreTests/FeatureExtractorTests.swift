@@ -110,4 +110,23 @@ final class FeatureExtractorTests: XCTestCase {
         let l3Overlay = FeatureExtractor.buildBoardOverlay(for: .reveal, features: features, opponentThreat: nil, pvUCI: ["e2f4", "g6f4"])
         XCTAssertEqual(l3Overlay.arrows.first, BoardArrowOverlay(fromSquare: "e2", toSquare: "f4", role: .primaryMove))
     }
+
+    func testAttackedPieceDefensiveRetreatDetection() {
+        // Screenshot 1/2: White bishop on g5 attacked by Black knight on e4 -> Bf4
+        let bf4Fen = "rnbqkb1r/ppp1pppp/8/3p2B1/3Pn3/2P5/PP2PPPP/RN1QKBNR w KQkq - 0 5"
+        let bf4Pos = Position(fen: bf4Fen)!
+        let bf4Feat = FeatureExtractor.extract(position: bf4Pos, recommendedMoveSAN: "Bf4")
+        XCTAssertEqual(bf4Feat.move2DDelta?.isDefensiveRetreat, true)
+        XCTAssertEqual(bf4Feat.move2DDelta?.movingPieceUnderAttackBy, ["Black knight on e4"])
+
+        let bf4Overlay = FeatureExtractor.buildBoardOverlay(for: .nudge, features: bf4Feat, opponentThreat: nil, pvUCI: ["g5f4"])
+        XCTAssertTrue(bf4Overlay.highlights.contains { $0.square == "g5" && $0.role == .threat })
+
+        // Screenshot 3: White bishop on f4 attacked by Black pawn on g5 -> Bc1
+        let bc1Fen = "rnbqkb1r/ppp1pp1p/8/3p2p1/3PnB2/2P5/PP2PPPP/RN1QKBNR w KQkq - 0 6"
+        let bc1Pos = Position(fen: bc1Fen)!
+        let bc1Feat = FeatureExtractor.extract(position: bc1Pos, recommendedMoveSAN: "Bc1")
+        XCTAssertEqual(bc1Feat.move2DDelta?.isDefensiveRetreat, true)
+        XCTAssertEqual(bc1Feat.move2DDelta?.movingPieceUnderAttackBy, ["Black pawn on g5"])
+    }
 }

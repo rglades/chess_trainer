@@ -247,6 +247,30 @@ public enum EvaluationConflictGuard {
             if matchesRegex(#"\bknight\b[^.!?]*\bdiagonals?\b"#, in: lower) {
                 violations.append("Invalid chess geometry (knights do not move along diagonals) in clause: '\(clause)'")
             }
+            if !negated,
+               !lower.contains("unmask"),
+               !lower.contains("discovered pin"),
+               !lower.contains("discovers a pin"),
+               matchesRegex(#"\bknight\b[^.!?]*\b(?:pin|pins|pinning|creates a (?:new )?pin)\b"#, in: lower)
+            {
+                violations.append("Invalid chess geometry (knights cannot pin pieces) in clause: '\(clause)'")
+            }
+            if (lower.contains("a1-h8") || lower.contains("a1–h8")),
+               let regex = try? NSRegularExpression(pattern: #"\b(?:pawn|knight|bishop|rook|queen|king)\s+on\s+([a-h][1-8])\b"#, options: [.caseInsensitive])
+            {
+                let clauseRange = NSRange(clause.startIndex..., in: clause)
+                for match in regex.matches(in: clause, range: clauseRange) {
+                    guard let sqRange = Range(match.range(at: 1), in: clause) else { continue }
+                    let sq = clause[sqRange].lowercased()
+                    let chars = Array(sq)
+                    if chars.count == 2,
+                       let f = chars[0].asciiValue, let r = chars[1].asciiValue,
+                       (f - Character("a").asciiValue!) != (r - Character("1").asciiValue!)
+                    {
+                        violations.append("Invalid chess geometry ('\(sq)' is not on the a1-h8 diagonal) in clause: '\(clause)'")
+                    }
+                }
+            }
         }
 
         // Verify any explicit "<piece> on <square>" claims against pre-move, post-move, and PV squares.
@@ -366,6 +390,9 @@ public enum EvaluationConflictGuard {
             if let evalNote {
                 return "\(evalNote) Focus on \(cue)."
             }
+            if let delta = features.move2DDelta, delta.isDefensiveRetreat {
+                return "Your \(delta.pieceKind) on \(delta.originSquare) is under attack—find a safe square for it."
+            }
             if let cue = features.nudgeFocusCue {
                 let candidate = polishSentence("Focus on \(cue).")
                 if candidate.split(whereSeparator: { $0.isWhitespace }).count <= maxLevel1Words {
@@ -385,6 +412,12 @@ public enum EvaluationConflictGuard {
             if let evalNote {
                 sentences.append(evalNote)
             }
+            if let delta = features.move2DDelta, delta.isDefensiveRetreat {
+                let attackers = delta.movingPieceUnderAttackBy.joined(separator: ", ")
+                sentences.append("Your \(delta.pieceKind) on \(delta.originSquare) is under attack by \(attackers).")
+                sentences.append("Ask yourself: which safe square keeps your \(delta.pieceKind) active without inviting further harassment?")
+                return sentences.joined(separator: " ")
+            }
             if let topCard {
                 sentences.append(topCard.positionalInsight)
             }
@@ -397,24 +430,29 @@ public enum EvaluationConflictGuard {
             if let evalNote {
                 sentences.append(evalNote)
             }
-            if let summary = features.recommendedMoveSummary {
+            if let delta = features.move2DDelta {
+                if delta.isDefensiveRetreat {
+                    let attackers = delta.movingPieceUnderAttackBy.joined(separator: ", ")
+                    sentences.append("Play \(san) to move your attacked \(delta.pieceKind) on \(delta.originSquare) to safety on \(delta.destinationSquare) (escaping \(attackers)).")
+                } else if features.recommendedMoveIsCastling {
+                    sentences.append("\(san) tucks your king to safety and activates your rook.")
+                } else if let capture = features.recommendedMoveCaptures {
+                    sentences.append("\(san) moves your \(delta.pieceKind) from \(delta.originSquare) to \(delta.destinationSquare) and \(capture).")
+                } else if delta.mobilityAfter > delta.mobilityBefore {
+                    sentences.append("\(san) moves your \(delta.pieceKind) from \(delta.originSquare) to \(delta.destinationSquare), expanding its reach from \(delta.mobilityBefore) to \(delta.mobilityAfter) squares.")
+                } else {
+                    sentences.append("\(san) repositions your \(delta.pieceKind) from \(delta.originSquare) to \(delta.destinationSquare).")
+                }
+            } else if let summary = features.recommendedMoveSummary {
                 sentences.append("\(san) is the best move: \(summary).")
             } else {
                 sentences.append("\(san) is the best move here.")
             }
 
-            var detailParts: [String] = []
-            if !features.imbalances.recommendedMoveStrategicEffects.isEmpty {
-                detailParts.append("It \(features.imbalances.recommendedMoveStrategicEffects.joined(separator: " and "))")
+            if let alt = context.alternativeComparison {
+                sentences.append("\(alt.summary).")
             }
-            if !features.recommendedMoveControlledCentralSquares.isEmpty {
-                let squares = features.recommendedMoveControlledCentralSquares.joined(separator: " and ")
-                if detailParts.isEmpty {
-                    detailParts.append("It controls \(squares)")
-                } else {
-                    detailParts.append("controlling \(squares)")
-                }
-            }
+
             if let delta = features.move2DDelta {
                 var deltaParts: [String] = []
                 if !delta.newlyAttackedEnemies.isEmpty {
@@ -428,23 +466,28 @@ public enum EvaluationConflictGuard {
                 }
                 if !deltaParts.isEmpty {
                     sentences.append(deltaParts.joined(separator: ", ") + ".")
-                } else if !detailParts.isEmpty {
-                    sentences.append(detailParts.joined(separator: ", ") + ".")
                 }
-            } else if !detailParts.isEmpty {
-                sentences.append(detailParts.joined(separator: ", ") + ".")
             } else if let topCard {
                 sentences.append(topCard.positionalInsight)
-            }
-
-            if !context.plainEnglishPV.isEmpty {
-                sentences.append("Expected continuation: \(context.plainEnglishPV.prefix(3).joined(separator: "; ")).")
             }
 
             if features.recommendedMoveGivesCheck {
                 sentences.append("It also delivers check, forcing an immediate response.")
             } else if let newPin = features.recommendedMoveCreatesPin {
-                sentences.append("It pins the opponent's \(newPin.pinnedPiece) on \(newPin.pinnedSquare) to the \(newPin.targetPiece) on \(newPin.targetSquare).")
+                if newPin.pinnerSquare != features.recommendedMoveDestinationSquare,
+                   let origin = features.recommendedMoveOriginSquare
+                {
+                    sentences.append("Leaving \(origin) unmasks your \(newPin.pinnerPiece) on \(newPin.pinnerSquare), pinning the opponent's \(newPin.pinnedPiece) on \(newPin.pinnedSquare) to the \(newPin.targetPiece) on \(newPin.targetSquare).")
+                } else {
+                    sentences.append("Your \(newPin.pinnerPiece) on \(newPin.pinnerSquare) pins the opponent's \(newPin.pinnedPiece) on \(newPin.pinnedSquare) to the \(newPin.targetPiece) on \(newPin.targetSquare).")
+                }
+            }
+
+            let followUpSteps = context.plainEnglishPV.count >= 2
+                ? Array(context.plainEnglishPV.dropFirst().prefix(2))
+                : Array(context.plainEnglishPV.prefix(2))
+            if !followUpSteps.isEmpty {
+                sentences.append("Expected follow-up: \(followUpSteps.joined(separator: "; ")).")
             }
             return sentences.joined(separator: " ")
         }

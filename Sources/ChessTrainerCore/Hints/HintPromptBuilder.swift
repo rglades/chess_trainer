@@ -1,3 +1,4 @@
+import ChessKit
 import Foundation
 
 /// Builds grounded system instructions and level-specific prompts for Foundation Models and local LLMs.
@@ -69,8 +70,14 @@ public enum HintPromptBuilder {
         if let threat = context.opponentThreat {
             parts.append("Opponent threat if passive: \(threat.description)")
         }
+        if let alt = context.alternativeComparison {
+            parts.append("Why tempting alternative falls short: \(alt.summary)")
+        }
         if let delta = context.features.move2DDelta {
             parts.append("Verified 2D Move Diff (\(delta.pieceKind) \(delta.originSquare) -> \(delta.destinationSquare)):")
+            if !delta.movingPieceUnderAttackBy.isEmpty {
+                parts.append("- Moving piece is currently under attack by: \(delta.movingPieceUnderAttackBy.joined(separator: ", "))")
+            }
             if !delta.newlyAttackedEnemies.isEmpty {
                 parts.append("- Newly attacks: \(delta.newlyAttackedEnemies.joined(separator: ", "))")
             }
@@ -140,27 +147,27 @@ public enum HintPromptBuilder {
         return parts.joined(separator: "\n")
     }
 
-    /// Compact system instructions tailored for Apple's ~3B on-device model to avoid instruction dilution.
+    /// Compact system instructions tailored for Apple's ~3B on-device model to focus on coaching mindset.
     public static func compactOnDeviceInstructions(for level: HintLevel) -> String {
         let levelRole = switch level {
         case .nudge:
-            "You are a direct chess coach giving a 1-sentence Level 1 hint before the player moves."
+            "You are an insightful chess coach giving a crisp 1-sentence Level 1 hint before the player moves."
         case .idea:
-            "You are a direct chess coach diagnosing the position and asking a guiding question before the player moves."
+            "You are an insightful chess coach teaching the player HOW to think about this decision and asking a guiding question."
         case .reveal:
-            "You are a direct chess coach revealing the best move and explaining why it is best."
+            "You are an insightful chess coach revealing the best move and explaining the strategic why behind it."
         }
         return """
         \(levelRole)
         Rules:
-        1. Start directly with chess advice. Never open with praise ("Great choice", "Good move", "Well done") and never say "Stockfish", "the engine", "centipawn", "principal variation", or "student".
-        2. Use direct piece and square notation (e.g., "your rook on f1", "your knight on b1", "the e5 square"). Never write vague filler like "in question", "under analysis", "the recommended move", or "in this position".
-        3. Use ONLY verified facts from the prompt—never invent pins, forks, checks, captures, hanging pieces, or piece locations.
+        1. Coach the player's thinking (threat, principle, trade-off)—never open with praise ("Great choice", "Well done") and never say "Stockfish", "the engine", "centipawn", "principal variation", or "student".
+        2. ONLY reference squares explicitly written in the Coaching Brief below. NEVER invent extra squares, diagonals (like a1-h8), or files not listed in the brief.
+        3. Never write vague filler like "in question", "under analysis", "the recommended move", or "in this position".
         4. Match tone to the evaluation (frame negative evaluations as practical defense or counterplay, never winning).
         """
     }
 
-    /// Builds a stripped, focused prompt for Apple's on-device Foundation Model, keeping only the facts needed for each level.
+    /// Builds a stripped, focused Coaching Brief for Apple's on-device Foundation Model.
     public static func buildCompactOnDevicePrompt(
         for context: GroundedHintContext,
         playbook: StrategicPlaybook = .shared
@@ -168,7 +175,6 @@ public enum HintPromptBuilder {
         let features = context.features
         let evalDisplay = context.analysis.evaluation.displayString(for: context.sideToMove)
         let assessment = context.analysis.evaluation.assessment(for: context.sideToMove).rawValue
-        let destSquare = features.recommendedMoveDestinationSquare ?? ""
 
         var parts: [String] = []
         parts.append("Side to move: \(features.sideToMove)")
@@ -182,18 +188,17 @@ public enum HintPromptBuilder {
             if let pieceKind = features.recommendedMovePieceKind, let origin = features.recommendedMoveOriginSquare {
                 parts.append("Piece to focus on: \(features.sideToMove)'s \(pieceKind) on \(origin)")
             }
-            if let threat = context.opponentThreat {
-                parts.append("Opponent threat if passive: \(threat.description)")
+            if let delta = features.move2DDelta, !delta.movingPieceUnderAttackBy.isEmpty {
+                parts.append("Immediate threat: \(features.sideToMove)'s \(delta.pieceKind) on \(delta.originSquare) is under attack by \(delta.movingPieceUnderAttackBy.joined(separator: ", ")).")
+            } else if let threat = context.opponentThreat {
+                parts.append("Immediate threat: \(threat.description)")
             } else {
-                parts.append("Opponent threat if passive: none")
+                parts.append("Immediate threat: none — you have time to improve your position.")
             }
             if let delta = features.move2DDelta, !delta.moveVerifiedConcepts.isEmpty {
-                parts.append("Verified 2D concepts: \(delta.moveVerifiedConcepts.prefix(2).joined(separator: "; "))")
+                parts.append("Coaching theme: \(delta.moveVerifiedConcepts.prefix(2).joined(separator: "; "))")
             } else if let cue = features.nudgeFocusCue {
                 parts.append("Goal: \(cue)")
-            }
-            if let delta = features.move2DDelta, !delta.newlyAttackedEnemies.isEmpty {
-                parts.append("Target zone/pieces: \(delta.newlyAttackedEnemies.prefix(2).joined(separator: ", "))")
             }
             if let firstPin = features.pins.first {
                 let pinnerOwner = firstPin.pinnerColor == features.sideToMove ? "Your (\(features.sideToMove)'s)" : "Opponent's (\(firstPin.pinnerColor)'s)"
@@ -202,61 +207,77 @@ public enum HintPromptBuilder {
             } else if let firstHanging = features.hangingPieces.first {
                 let owner = firstHanging.color == features.sideToMove ? "Your (\(features.sideToMove)'s)" : "Opponent's (\(firstHanging.color)'s)"
                 parts.append("Active tactic: \(owner) \(firstHanging.pieceName) on \(firstHanging.square) is undefended.")
-            } else {
-                parts.append("Active tactics: none — do not mention pins, forks, checks, or hanging pieces.")
             }
-            parts.append("Forbidden leak: Do NOT reveal move \(context.analysis.bestMoveSAN)\(destSquare.isEmpty ? "" : " or destination square \(destSquare)").")
-            parts.append("Task: Write ONE short sentence (8 to 15 words) pointing the player to that piece on its current square and the strategic reason to examine it.")
+            parts.append("Task: Write ONE short sentence (8 to 15 words) pointing the player to that piece on its current square and why it matters right now. Let the player discover the destination square.")
 
         case .idea:
             parts.append("Game phase: \(features.imbalances.gamePhase.rawValue)")
-            if let threat = context.opponentThreat {
-                parts.append("Opponent threat if passive: \(threat.description)")
-            } else {
-                parts.append("Opponent threat if passive: none — you have time to improve your position.")
-            }
             if let pieceKind = features.recommendedMovePieceKind, let origin = features.recommendedMoveOriginSquare {
                 parts.append("Piece to focus on: \(features.sideToMove)'s \(pieceKind) on \(origin)")
             }
+            if let delta = features.move2DDelta, !delta.movingPieceUnderAttackBy.isEmpty {
+                parts.append("URGENT situation: Your \(delta.pieceKind) on \(delta.originSquare) is under attack by \(delta.movingPieceUnderAttackBy.joined(separator: ", ")).")
+            } else if let threat = context.opponentThreat {
+                parts.append("Immediate opponent threat: \(threat.description)")
+            } else {
+                parts.append("Immediate opponent threat: none — you have time to improve your position.")
+            }
             if let delta = features.move2DDelta {
                 if !delta.moveVerifiedConcepts.isEmpty {
-                    parts.append("Verified 2D concepts: \(delta.moveVerifiedConcepts.joined(separator: "; "))")
+                    parts.append("Coaching theme: \(delta.moveVerifiedConcepts.joined(separator: "; "))")
                 }
                 if !delta.newlyAttackedEnemies.isEmpty {
-                    parts.append("Key enemy pieces/targets to consider challenging: \(delta.newlyAttackedEnemies.joined(separator: ", "))")
+                    parts.append("Target enemy pieces/squares to consider: \(delta.newlyAttackedEnemies.joined(separator: ", "))")
                 }
                 if !delta.openedFiles.isEmpty {
                     parts.append("Lines that can open: \(delta.openedFiles.joined(separator: ", ")) file(s)")
                 }
             } else if let cue = features.nudgeFocusCue {
-                parts.append("Positional goal: \(cue)")
+                parts.append("Coaching goal: \(cue)")
             }
 
-            let compactNotes = compactBoardFactLines(for: features, includeMoveDetails: false)
+            var relevantSquares = Set<String>()
+            if let origin = features.recommendedMoveOriginSquare { relevantSquares.insert(origin) }
+            if let delta = features.move2DDelta {
+                relevantSquares.formUnion(delta.newlyAttackedEnemySquares)
+            }
+            for pin in features.pins {
+                relevantSquares.insert(pin.pinnerSquare)
+                relevantSquares.insert(pin.pinnedSquare)
+                relevantSquares.insert(pin.targetSquare)
+            }
+            for hp in features.hangingPieces {
+                relevantSquares.insert(hp.square)
+            }
+            let compactNotes = compactBoardFactLines(for: features, includeMoveDetails: false, relevantSquares: relevantSquares)
             parts.append(contentsOf: compactNotes)
 
             if features.pins.isEmpty {
                 parts.append("Verified tactics: Pins=NONE, Forks=NONE\(features.hangingPieces.isEmpty ? ", Hanging=NONE" : "").")
             }
 
-            // Only inject coaching principle if directly triggered by the move itself (avoid unrelated static cards).
             let moveCardIDs = Set(features.recommendedMoveCardIDs)
             if !moveCardIDs.isEmpty,
                let moveCard = selectCoachingCards(for: context, playbook: playbook).first(where: { moveCardIDs.contains($0.id) })
             {
-                parts.append("Key principle: \(moveCard.positionalInsight)")
+                parts.append("Theory principle: \(moveCard.positionalInsight)")
             }
             if let prior = context.priorHints.last {
                 parts.append("Level 1 hint already shown: \"\(prior.text)\" (build on this without repeating it).")
             }
-            parts.append("Forbidden leak: Do NOT reveal move \(context.analysis.bestMoveSAN)\(destSquare.isEmpty ? "" : " or destination square \(destSquare)").")
+            parts.append("Task: Coach the player on HOW to think about this decision (threat, principle, or trade-off) and ask one guiding question so they can find the move themselves.")
 
         case .reveal:
             parts.append("Best move to reveal: \(context.analysis.bestMoveSAN)")
             parts.append("Verified move action: \(features.recommendedMoveSummary ?? context.analysis.bestMoveSAN)")
 
-            if let threat = context.opponentThreat {
+            if let delta = features.move2DDelta, !delta.movingPieceUnderAttackBy.isEmpty {
+                parts.append("Immediate threat resolved: Your \(delta.pieceKind) on \(delta.originSquare) was under attack by \(delta.movingPieceUnderAttackBy.joined(separator: ", ")), and \(context.analysis.bestMoveSAN) moves it to safety on \(delta.destinationSquare).")
+            } else if let threat = context.opponentThreat {
                 parts.append("Opponent threat addressed: \(threat.description)")
+            }
+            if let alt = context.alternativeComparison {
+                parts.append("Why tempting alternative falls short: \(alt.summary).")
             }
             if let delta = features.move2DDelta {
                 parts.append("2D Move Diff: \(delta.pieceKind) moves from \(delta.originSquare) to \(delta.destinationSquare) (scope \(delta.mobilityBefore) -> \(delta.mobilityAfter) squares).")
@@ -270,7 +291,7 @@ public enum HintPromptBuilder {
                     parts.append("Opens file(s): \(delta.openedFiles.joined(separator: ", ")).")
                 }
                 if !delta.moveVerifiedConcepts.isEmpty {
-                    parts.append("Verified strategic ideas: \(delta.moveVerifiedConcepts.joined(separator: "; ")).")
+                    parts.append("Coaching ideas: \(delta.moveVerifiedConcepts.joined(separator: "; ")).")
                 }
             }
 
@@ -289,7 +310,13 @@ public enum HintPromptBuilder {
                 parts.append("Central squares controlled: \(features.recommendedMoveControlledCentralSquares.joined(separator: ", ")).")
             }
             if let newPin = features.recommendedMoveCreatesPin {
-                parts.append("Pin created: \(features.sideToMove)'s \(newPin.pinnerPiece) on \(newPin.pinnerSquare) pins opponent's \(newPin.pinnedPiece) on \(newPin.pinnedSquare) to \(newPin.targetPiece) on \(newPin.targetSquare).")
+                if newPin.pinnerSquare == features.recommendedMoveDestinationSquare {
+                    parts.append("Pin created: your \(newPin.pinnerPiece) on \(newPin.pinnerSquare) pins opponent's \(newPin.pinnedPiece) on \(newPin.pinnedSquare) to \(newPin.targetPiece) on \(newPin.targetSquare).")
+                } else {
+                    let origin = features.recommendedMoveOriginSquare ?? ""
+                    let piece = features.recommendedMovePieceKind ?? "piece"
+                    parts.append("Discovered pin created: moving your \(piece) off \(origin) unmasks your \(newPin.pinnerPiece) on \(newPin.pinnerSquare) to pin opponent's \(newPin.pinnedPiece) on \(newPin.pinnedSquare) to \(newPin.targetPiece) on \(newPin.targetSquare).")
+                }
             }
             if !features.recommendedMoveForkTargets.isEmpty {
                 parts.append("Fork created: attacks \(features.recommendedMoveForkTargets.joined(separator: " and ")).")
@@ -334,7 +361,11 @@ public enum HintPromptBuilder {
         return parts.joined(separator: "\n")
     }
 
-    private static func compactBoardFactLines(for features: PositionFeatures, includeMoveDetails: Bool) -> [String] {
+    private static func compactBoardFactLines(
+        for features: PositionFeatures,
+        includeMoveDetails: Bool,
+        relevantSquares: Set<String>? = nil
+    ) -> [String] {
         var lines: [String] = []
         if !features.pins.isEmpty {
             let pinStrings = features.pins.map { pin in
@@ -362,10 +393,12 @@ public enum HintPromptBuilder {
         }
 
         var imbalanceNotes: [String] = []
-        if let pair = features.imbalances.bishopPairHolder { imbalanceNotes.append("\(pair) bishop pair") }
+        if includeMoveDetails, let pair = features.imbalances.bishopPairHolder { imbalanceNotes.append("\(pair) bishop pair") }
         if !features.imbalances.openFiles.isEmpty { imbalanceNotes.append("open file(s) \(features.imbalances.openFiles.joined(separator: ", "))") }
-        if !features.imbalances.whiteBadBishops.isEmpty { imbalanceNotes.append("White hemmed-in bishop on \(features.imbalances.whiteBadBishops.joined(separator: ", "))") }
-        if !features.imbalances.blackBadBishops.isEmpty { imbalanceNotes.append("Black hemmed-in bishop on \(features.imbalances.blackBadBishops.joined(separator: ", "))") }
+        let relevantBadWhite = features.imbalances.whiteBadBishops.filter { relevantSquares?.contains($0) ?? includeMoveDetails }
+        let relevantBadBlack = features.imbalances.blackBadBishops.filter { relevantSquares?.contains($0) ?? includeMoveDetails }
+        if !relevantBadWhite.isEmpty { imbalanceNotes.append("White hemmed-in bishop on \(relevantBadWhite.joined(separator: ", "))") }
+        if !relevantBadBlack.isEmpty { imbalanceNotes.append("Black hemmed-in bishop on \(relevantBadBlack.joined(separator: ", "))") }
         if includeMoveDetails, !features.imbalances.whiteOutposts.isEmpty {
             imbalanceNotes.append("White outpost(s): \(features.imbalances.whiteOutposts.joined(separator: ", "))")
         }
@@ -377,5 +410,61 @@ public enum HintPromptBuilder {
         }
 
         return lines
+    }
+
+    // MARK: - External AI Coach Prompt
+
+    public static func buildExternalAICoachPrompt(
+        fen: String,
+        sanHistory: [String],
+        sideToMove: Piece.Color,
+        analysis: EngineAnalysis,
+        features: PositionFeatures,
+        opponentThreat: OpponentThreat?,
+        plainEnglishPV: [String],
+        question: String?
+    ) -> String {
+        let evalDisplay = analysis.evaluation.displayString(for: sideToMove)
+        let assessment = analysis.evaluation.assessment(for: sideToMove).rawValue
+
+        var parts: [String] = []
+        parts.append("Act as my chess coach. Teach me how to think through this position—explain the strategic plan, key threats, and why the best move works better than tempting alternatives.")
+        parts.append("")
+        parts.append("Position (FEN): \(fen)")
+        if !sanHistory.isEmpty {
+            var movePairs: [String] = []
+            var idx = 0
+            while idx < sanHistory.count {
+                let num = (idx / 2) + 1
+                let whiteMove = sanHistory[idx]
+                if idx + 1 < sanHistory.count {
+                    movePairs.append("\(num). \(whiteMove) \(sanHistory[idx + 1])")
+                } else {
+                    movePairs.append("\(num). \(whiteMove)")
+                }
+                idx += 2
+            }
+            parts.append("Moves played: \(movePairs.joined(separator: " "))")
+        }
+        if let opening = features.opening {
+            parts.append("Opening: \(opening.eco) \(opening.name)")
+        }
+        parts.append("Side to move: \(features.sideToMove)")
+        parts.append("Engine Evaluation (for \(features.sideToMove)): \(evalDisplay) (\(assessment))")
+        parts.append("Top Move & Line: \(analysis.bestMoveSAN) | \(analysis.principalVariationSAN.prefix(6).joined(separator: " "))")
+
+        if let delta = features.move2DDelta, !delta.movingPieceUnderAttackBy.isEmpty {
+            parts.append("Attacked piece: \(features.sideToMove)'s \(delta.pieceKind) on \(delta.originSquare) is attacked by \(delta.movingPieceUnderAttackBy.joined(separator: ", ")).")
+        } else if let threat = opponentThreat {
+            parts.append("Opponent threat: \(threat.description)")
+        }
+        if !plainEnglishPV.isEmpty {
+            parts.append("Continuation breakdown: \(plainEnglishPV.joined(separator: "; "))")
+        }
+        if let q = question?.trimmingCharacters(in: .whitespacesAndNewlines), !q.isEmpty {
+            parts.append("")
+            parts.append("My specific question: \(q)")
+        }
+        return parts.joined(separator: "\n")
     }
 }

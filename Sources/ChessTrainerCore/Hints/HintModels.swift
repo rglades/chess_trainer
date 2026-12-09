@@ -131,6 +131,20 @@ public struct GraduatedHint: Sendable, Equatable {
     }
 }
 
+public struct AlternativeComparison: Sendable, Equatable {
+    public let alternativeSAN: String
+    public let opponentReplySAN: String?
+    public let evalDropCP: Int
+    public let summary: String
+
+    public init(alternativeSAN: String, opponentReplySAN: String?, evalDropCP: Int, summary: String) {
+        self.alternativeSAN = alternativeSAN
+        self.opponentReplySAN = opponentReplySAN
+        self.evalDropCP = evalDropCP
+        self.summary = summary
+    }
+}
+
 public struct GroundedHintContext: Sendable {
     public let analysis: EngineAnalysis
     public let features: PositionFeatures
@@ -139,6 +153,7 @@ public struct GroundedHintContext: Sendable {
     public let priorHints: [GraduatedHint]
     public let opponentThreat: OpponentThreat?
     public let plainEnglishPV: [String]
+    public let alternativeComparison: AlternativeComparison?
 
     public init(
         analysis: EngineAnalysis,
@@ -147,7 +162,8 @@ public struct GroundedHintContext: Sendable {
         level: HintLevel,
         priorHints: [GraduatedHint] = [],
         opponentThreat: OpponentThreat? = nil,
-        plainEnglishPV: [String] = []
+        plainEnglishPV: [String] = [],
+        alternativeComparison: AlternativeComparison? = nil
     ) {
         self.analysis = analysis
         self.features = features
@@ -156,5 +172,6 @@ public struct GroundedHintContext: Sendable {
         self.priorHints = priorHints
         self.opponentThreat = opponentThreat
         self.plainEnglishPV = plainEnglishPV
+        self.alternativeComparison = alternativeComparison
     }
 }

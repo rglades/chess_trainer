@@ -195,6 +195,8 @@ public struct Move2DDelta: Sendable, Equatable {
     public let mobilityAfter: Int
     public let openedFiles: [String]
     public let moveVerifiedConcepts: [String]
+    public let movingPieceUnderAttackBy: [String]
+    public let isDefensiveRetreat: Bool
 
     public init(
         pieceKind: String,
@@ -206,7 +208,9 @@ public struct Move2DDelta: Sendable, Equatable {
         mobilityBefore: Int = 0,
         mobilityAfter: Int = 0,
         openedFiles: [String] = [],
-        moveVerifiedConcepts: [String] = []
+        moveVerifiedConcepts: [String] = [],
+        movingPieceUnderAttackBy: [String] = [],
+        isDefensiveRetreat: Bool = false
     ) {
         self.pieceKind = pieceKind
         self.originSquare = originSquare
@@ -218,6 +222,8 @@ public struct Move2DDelta: Sendable, Equatable {
         self.mobilityAfter = mobilityAfter
         self.openedFiles = openedFiles
         self.moveVerifiedConcepts = moveVerifiedConcepts
+        self.movingPieceUnderAttackBy = movingPieceUnderAttackBy
+        self.isDefensiveRetreat = isDefensiveRetreat
     }
 }
 

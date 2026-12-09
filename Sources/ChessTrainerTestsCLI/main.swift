@@ -286,6 +286,60 @@ struct TestRunner {
             try expect(EvaluationConflictGuard.auditFactualAccuracy(explanation: qpL2.text, context: qpCtx2).isEmpty, "QP L2 must be factually accurate")
             try expect(EvaluationConflictGuard.auditFactualAccuracy(explanation: qpL3.text, context: qpCtx3).isEmpty, "QP L3 must be factually accurate")
             try expect(EvaluationConflictGuard.auditCohesion(explanation: qpL3.text, context: qpCtx3).isEmpty, "QP L3 must pass cohesion audit")
+
+            // Real-game Coaching Brief scenarios (User screenshots + live 3-turn game):
+            let controller = await MainActor.run {
+                GameController(
+                    engine: service,
+                    hintService: hintService,
+                    openingBook: OpeningBook.shared,
+                    difficulty: DifficultyPreset.intermediate.config
+                )
+            }
+
+            let scenarioPositions: [(name: String, fen: String, san: String)] = [
+                ("Retreat Bg5->Bf4 (Ne4 attacks Bg5)", "rnbqkb1r/ppp1pppp/8/3p2B1/3Pn3/2P5/PP2PPPP/RN1QKBNR w KQkq - 0 5", "Bf4"),
+                ("Retreat Bf4->Bc1 (g5 attacks Bf4)", "rnbqkb1r/ppp1pp1p/8/3p2p1/3PnB2/2P5/PP2PPPP/RN1QKBNR w KQkq - 0 6", "Bc1"),
+                ("Discovered Pin Nf3->Ne5 (Bg2 pins d5->a8)", "rnbq1rk1/p3bppp/4pn1p/1ppp4/3P4/2P1PNP1/PP1N1PBP/R1BQ1RK1 w - - 0 10", "Ne5")
+            ]
+
+            for scenario in scenarioPositions {
+                guard let pos = Position(fen: scenario.fen) else { continue }
+                let analysis = try await service.analyze(fen: scenario.fen, depth: 10, moveTimeMs: 350)
+                let feat = FeatureExtractor.extract(position: pos, recommendedMoveSAN: analysis.bestMoveSAN)
+                let pvText = FeatureExtractor.describePrincipalVariation(fen: scenario.fen, pvUCI: analysis.principalVariationUCI)
+                let altComp: AlternativeComparison? = feat.move2DDelta?.isDefensiveRetreat == true
+                    ? AlternativeComparison(alternativeSAN: "Bg3", opponentReplySAN: "h5", evalDropCP: 90, summary: "Tempting alternative Bg3 is weaker because the opponent can reply h5")
+                    : nil
+
+                let c1 = GroundedHintContext(analysis: analysis, features: feat, sideToMove: .white, level: .nudge, plainEnglishPV: pvText, alternativeComparison: altComp)
+                let h1 = try await hintService.generateHint(context: c1)
+                let c2 = GroundedHintContext(analysis: analysis, features: feat, sideToMove: .white, level: .idea, priorHints: [h1], plainEnglishPV: pvText, alternativeComparison: altComp)
+                let h2 = try await hintService.generateHint(context: c2)
+                let c3 = GroundedHintContext(analysis: analysis, features: feat, sideToMove: .white, level: .reveal, priorHints: [h1, h2], plainEnglishPV: pvText, alternativeComparison: altComp)
+                let h3 = try await hintService.generateHint(context: c3)
+
+                logLine("  [\(scenario.name) | best=\(analysis.bestMoveSAN)]")
+                logLine("    L1 (guard=\(h1.wasOverriddenByGuard)): \(h1.text)")
+                logLine("    L2 (guard=\(h2.wasOverriddenByGuard)): \(h2.text)")
+                logLine("    L3 (guard=\(h3.wasOverriddenByGuard)): \(h3.text)")
+                try expect(EvaluationConflictGuard.auditFactualAccuracy(explanation: h2.text, context: c2).isEmpty, "\(scenario.name) L2 must pass factual audit")
+                try expect(EvaluationConflictGuard.auditFactualAccuracy(explanation: h3.text, context: c3).isEmpty, "\(scenario.name) L3 must pass factual audit")
+            }
+
+            // Live 3-turn played game via GameController requesting L1 -> L2 -> L3 on move 3:
+            await MainActor.run { controller.tapSquare(.d2); controller.tapSquare(.d4) }
+            try await Task.sleep(for: .milliseconds(700))
+            await MainActor.run { controller.tapSquare(.c2); controller.tapSquare(.c4) }
+            try await Task.sleep(for: .milliseconds(700))
+            await controller.requestNextHint()
+            await controller.requestNextHint()
+            await controller.requestNextHint()
+            let liveHintText = await MainActor.run { controller.displayedHint?.text ?? "" }
+            let liveBest = await MainActor.run { controller.displayedHint?.bestMoveSAN ?? "" }
+            logLine("  [Live Played Game Turn 3 | best=\(liveBest)]")
+            logLine("    L3: \(liveHintText)")
+            try expect(!liveHintText.isEmpty, "Expected non-empty live game hint")
         }
 
         // 5. StockfishService (Live Engine)

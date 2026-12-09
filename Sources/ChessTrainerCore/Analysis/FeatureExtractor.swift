@@ -171,7 +171,11 @@ public enum FeatureExtractor {
                 }) {
                     recCreatesPin = newPin
                     motifs.append("pin")
-                    strategicMoveEffects.append("creates a new pin on \(newPin.pinnedPiece) (\(newPin.pinnedSquare))")
+                    if newPin.pinnerSquare == move.end.notation {
+                        strategicMoveEffects.append("pins the opponent's \(newPin.pinnedPiece) on \(newPin.pinnedSquare) to the \(newPin.targetPiece) on \(newPin.targetSquare) with your \(newPin.pinnerPiece)")
+                    } else {
+                        strategicMoveEffects.append("unmasks your \(newPin.pinnerPiece) on \(newPin.pinnerSquare) to pin the opponent's \(newPin.pinnedPiece) on \(newPin.pinnedSquare) to the \(newPin.targetPiece) on \(newPin.targetSquare)")
+                    }
                     moveTriggeredCards.append("tactical_absolute_or_relative_pin")
                 }
 
@@ -249,7 +253,31 @@ public enum FeatureExtractor {
                 let postOpenAndSemi = Set(postFileAnalysis.openFiles + (sideColor == .white ? postFileAnalysis.whiteSemiOpen : postFileAnalysis.blackSemiOpen))
                 let openedFiles = Array(postOpenAndSemi.subtracting(preOpenAndSemi)).sorted()
 
+                // Detect whether the moving piece is currently under threat on its origin square.
+                let enemyAttackMap = (sideColor == .white) ? blackAttacks : whiteAttacks
+                let friendlyAttackMap = (sideColor == .white) ? whiteAttacks : blackAttacks
+                let attackers = enemyAttackMap[move.start] ?? []
+                let defendersCount = friendlyAttackMap[move.start]?.count ?? 0
+                let movingValue = pieceValue(move.piece.kind)
+                let isUnderThreat = !attackers.isEmpty && (
+                    attackers.contains(where: { pieceValue($0.kind) < movingValue })
+                        || defendersCount == 0
+                        || attackers.count > defendersCount
+                )
+                let movingPieceUnderAttackBy: [String] = isUnderThreat
+                    ? attackers.map { "\(enemyLabel) \($0.kind.description.lowercased()) on \($0.square.notation)" }
+                    : []
+                let isDefensiveRetreat = !movingPieceUnderAttackBy.isEmpty && recCaptures == nil
+
                 var concepts: [String] = []
+                if isDefensiveRetreat {
+                    let attackerText = movingPieceUnderAttackBy.joined(separator: ", ")
+                    if !newlyAttackedEnemies.isEmpty || postAttackSet.count >= 6 {
+                        concepts.append("Safety with activity: your \(pieceLabel) on \(move.start.notation) is attacked by \(attackerText)—retreat to a safe square that keeps pressure active")
+                    } else {
+                        concepts.append("Calm retreat to safety: your \(pieceLabel) on \(move.start.notation) is attacked by \(attackerText)—step out of danger without walking into further harassment")
+                    }
+                }
                 if recIsCheckmate {
                     concepts.append("Forcing checkmate")
                 } else if recIsCastling {
@@ -258,8 +286,12 @@ public enum FeatureExtractor {
                 if !recForkTargets.isEmpty {
                     concepts.append("Double attack / fork")
                 }
-                if recCreatesPin != nil {
-                    concepts.append("Creating a tactical pin")
+                if let newPin = recCreatesPin {
+                    if newPin.pinnerSquare == move.end.notation {
+                        concepts.append("Direct pin by \(newPin.pinnerPiece) on \(newPin.pinnedPiece) (\(newPin.pinnedSquare)) against \(newPin.targetPiece) (\(newPin.targetSquare))")
+                    } else {
+                        concepts.append("Discovered pin: moving \(pieceLabel) off \(move.start.notation) unmasks your \(newPin.pinnerPiece) on \(newPin.pinnerSquare) to pin \(newPin.pinnedPiece) on \(newPin.pinnedSquare) to \(newPin.targetPiece) on \(newPin.targetSquare)")
+                    }
                 }
                 if recBreaksPin {
                     concepts.append("Breaking an opponent's pin")
@@ -292,7 +324,9 @@ public enum FeatureExtractor {
                     mobilityBefore: preAttackSet.count,
                     mobilityAfter: postAttackSet.count,
                     openedFiles: openedFiles,
-                    moveVerifiedConcepts: uniqueConcepts
+                    moveVerifiedConcepts: uniqueConcepts,
+                    movingPieceUnderAttackBy: movingPieceUnderAttackBy,
+                    isDefensiveRetreat: isDefensiveRetreat
                 )
             }
 
@@ -318,11 +352,17 @@ public enum FeatureExtractor {
             } else if !recForkTargets.isEmpty {
                 nudgeFocusCue = "using \(pieceRef) to create a double attack"
             } else if let newPin = recCreatesPin {
-                nudgeFocusCue = "using \(pieceRef) to pin the opponent's \(newPin.pinnedPiece) on \(newPin.pinnedSquare)"
+                if newPin.pinnerSquare == move.end.notation {
+                    nudgeFocusCue = "using \(pieceRef) to pin the opponent's \(newPin.pinnedPiece) on \(newPin.pinnedSquare)"
+                } else {
+                    nudgeFocusCue = "moving \(pieceRef) to unmask your \(newPin.pinnerPiece) on \(newPin.pinnerSquare)"
+                }
             } else if recBreaksPin {
                 nudgeFocusCue = "relieving the pin by moving \(pieceRef)"
             } else if let capture = recCaptures {
                 nudgeFocusCue = "resolving tension with \(pieceRef) (\(capture))"
+            } else if move2DDelta?.isDefensiveRetreat == true {
+                nudgeFocusCue = "moving your attacked \(pieceLabel) on \(move.start.notation) to safety"
             } else if [.knight, .bishop].contains(move.piece.kind) && (move.start.rank.value == 1 || move.start.rank.value == 8) {
                 nudgeFocusCue = "developing \(pieceRef) to an active square"
             } else if ["d4", "d5", "e4", "e5"].contains(move.end.notation) && move.piece.kind == .pawn {
@@ -488,6 +528,10 @@ public enum FeatureExtractor {
 
         if let threat = opponentThreat {
             highlights.append(BoardSquareHighlight(square: threat.toSquare, role: .threat))
+        } else if features.move2DDelta?.isDefensiveRetreat == true,
+                  let origin = features.recommendedMoveOriginSquare
+        {
+            highlights.append(BoardSquareHighlight(square: origin, role: .threat))
         }
 
         switch level {

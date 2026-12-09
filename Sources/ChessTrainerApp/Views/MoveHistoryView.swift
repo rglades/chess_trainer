@@ -1,5 +1,10 @@
 import ChessTrainerCore
 import SwiftUI
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
 
 struct MoveHistoryView: View {
     let controller: GameController
@@ -8,6 +13,8 @@ struct MoveHistoryView: View {
     var isWideLayout: Bool = false
 
     @State private var isHintCollapsed = false
+    @State private var isPreparingExternalAI = false
+    @State private var copiedFeedback = false
 
     private var isHintExpanded: Bool {
         let canShow = controller.isReviewingHistory
@@ -163,6 +170,8 @@ struct MoveHistoryView: View {
                 }
                 .accessibilityIdentifier("settingsButton")
 
+                copyCoachPromptButton
+
                 Spacer()
 
                 Button(role: .destructive) {
@@ -175,6 +184,48 @@ struct MoveHistoryView: View {
             }
             .buttonStyle(.bordered)
             .labelStyle(.iconOnly)
+        }
+    }
+
+    private var copyCoachPromptButton: some View {
+        Button {
+            Task { await copyExternalPromptOnly() }
+        } label: {
+            Label(
+                copiedFeedback ? "Copied Prompt" : "Copy AI Prompt",
+                systemImage: isPreparingExternalAI
+                    ? "hourglass"
+                    : (copiedFeedback ? "checkmark" : "doc.on.doc")
+            )
+        }
+        .disabled(isPreparingExternalAI)
+        .help("Copy AI coaching prompt to clipboard")
+        .accessibilityIdentifier("copyCoachPromptButton")
+    }
+
+    private func copyExternalPromptOnly() async {
+        isPreparingExternalAI = true
+        defer { isPreparingExternalAI = false }
+
+        let prompt = await controller.buildExternalCoachPrompt(question: nil)
+        copyToClipboard(prompt)
+        flashCopiedFeedback()
+    }
+
+    private func copyToClipboard(_ text: String) {
+        #if os(iOS)
+        UIPasteboard.general.string = text
+        #elseif os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        #endif
+    }
+
+    private func flashCopiedFeedback() {
+        copiedFeedback = true
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            copiedFeedback = false
         }
     }
 

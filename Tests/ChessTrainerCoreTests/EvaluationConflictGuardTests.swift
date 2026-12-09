@@ -205,5 +205,44 @@ final class EvaluationConflictGuardTests: XCTestCase {
             context: context
         )
         XCTAssertTrue(knightDiagonal.contains(where: { $0.contains("diagonals") }))
+
+        let knightPin = EvaluationConflictGuard.auditFactualAccuracy(
+            explanation: "Your knight on f3 creates a new pin on the pawn on d5.",
+            context: context
+        )
+        XCTAssertTrue(knightPin.contains(where: { $0.contains("knights cannot pin") }))
+
+        // Discovered pin on Ne5 (knight f3 -> e5 unmasks bishop on g2 pinning d5 pawn to a8 rook)
+        let discoveredFEN = "rnbq1rk1/p3bppp/4pn1p/1ppp4/3P4/2P1PNP1/PP1N1PBP/R1BQ1RK1 w - - 0 10"
+        let discoveredPos = Position(fen: discoveredFEN)!
+        let discoveredFeatures = FeatureExtractor.extract(position: discoveredPos, recommendedMoveSAN: "Ne5")
+        XCTAssertEqual(discoveredFeatures.recommendedMoveCreatesPin?.pinnerPiece, "bishop")
+        XCTAssertEqual(discoveredFeatures.recommendedMoveCreatesPin?.pinnerSquare, "g2")
+
+        let ne5Analysis = EngineAnalysis(
+            fen: discoveredFEN,
+            bestMoveUCI: "f3e5",
+            bestMoveSAN: "Ne5",
+            evaluation: .centipawns(-22),
+            principalVariationUCI: ["f3e5", "c8b7"],
+            principalVariationSAN: ["Ne5", "Bb7"],
+            depth: 14
+        )
+        let ne5Context = GroundedHintContext(
+            analysis: ne5Analysis,
+            features: discoveredFeatures,
+            sideToMove: .white,
+            level: .reveal,
+            plainEnglishPV: FeatureExtractor.describePrincipalVariation(fen: discoveredFEN, pvUCI: ["f3e5", "c8b7"])
+        )
+        let fallback = EvaluationConflictGuard.cohesiveGroundedFallback(for: ne5Context)
+        XCTAssertTrue(fallback.contains("bishop on g2"))
+        XCTAssertFalse(fallback.contains("It pins"))
+
+        let badDiag = EvaluationConflictGuard.auditFactualAccuracy(
+            explanation: "Your bishop on g5 controls the a1-h8 diagonal.",
+            context: makeContext(eval: .centipawns(10), level: .idea, bestMoveSAN: "Nf3")
+        )
+        XCTAssertTrue(badDiag.contains(where: { $0.contains("a1-h8 diagonal") }))
     }
 }
