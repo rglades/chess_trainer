@@ -28,7 +28,11 @@ public enum FeatureExtractor {
             whiteAttacks: whiteAttacks,
             blackAttacks: blackAttacks
         )
-        let pins = detectPins(in: position)
+        let pins = detectPins(
+            in: position,
+            whiteAttacks: whiteAttacks,
+            blackAttacks: blackAttacks
+        )
         let kingSafety = computeKingSafety(
             in: position,
             whiteAttacks: whiteAttacks,
@@ -47,6 +51,8 @@ public enum FeatureExtractor {
         let whiteBackRankWeak = detectBackRankWeakness(for: .white, in: position)
         let blackBackRankWeak = detectBackRankWeakness(for: .black, in: position)
         let leastActive = findLeastActivePiece(for: sideColor, in: position, phase: phase)
+        let friendlyDev = developedMinorCount(for: sideColor, in: position)
+        let enemyDev = developedMinorCount(for: enemyColor, in: position)
 
         // Inspect recommended move effects on a copy of the board.
         var recGivesCheck = false
@@ -54,16 +60,29 @@ public enum FeatureExtractor {
         var recCaptures: String?
         var recIsCastling = false
         var recSummary: String?
+        var recCreatesPin: PinInfo?
+        var recBreaksPin = false
+        var recForkTargets: [String] = []
+        var recAttackedPieces: [String] = []
+        var recControlledCentral: [String] = []
+        var recOriginSquare: String?
+        var recDestSquare: String?
+        var recPieceKind: String?
+        var nudgeFocusCue: String?
         var motifs: [String] = []
         var strategicMoveEffects: [String] = []
         var moveTriggeredCards: [String] = []
+        var move2DDelta: Move2DDelta?
 
         var postMoveBoard: Board?
         var parsedMove: Move?
 
         if let san = recommendedMoveSAN, let move = Move(san: san, position: position) {
             parsedMove = move
+            recOriginSquare = move.start.notation
+            recDestSquare = move.end.notation
             let pieceLabel = move.piece.kind.description.lowercased()
+            recPieceKind = pieceLabel
             switch move.result {
             case let .capture(captured):
                 recCaptures = "captures \(captured.kind.description.lowercased()) on \(captured.square.notation)"
@@ -120,7 +139,11 @@ public enum FeatureExtractor {
                 if valuableTargets.count >= 2 {
                     motifs.append("fork")
                     moveTriggeredCards.append("tactical_fork_double_attack")
+                    recForkTargets = valuableTargets.map { "\($0.kind.description.lowercased()) on \($0.square.notation)" }
                 }
+
+                recAttackedPieces = attackedEnemies.map { "\(enemyLabel) \($0.kind.description.lowercased()) on \($0.square.notation)" }
+                recControlledCentral = postAttacks.map(\.notation).filter { ["d4", "e4", "d5", "e5"].contains($0) }.sorted()
 
                 // Detect discovered attack uncovered by moving piece
                 if detectsDiscoveredAttack(
@@ -134,16 +157,34 @@ public enum FeatureExtractor {
                     moveTriggeredCards.append("tactical_discovered_attack_and_xray")
                 }
 
-                // Detect new pin created by the move
-                let postPins = detectPins(in: nextBoard.position)
+                // Detect new pin created by the move or enemy pin broken by the move
+                let postWhiteAttacks = computeAttackMap(for: .white, in: nextBoard.position)
+                let postBlackAttacks = computeAttackMap(for: .black, in: nextBoard.position)
+                let postPins = detectPins(
+                    in: nextBoard.position,
+                    whiteAttacks: postWhiteAttacks,
+                    blackAttacks: postBlackAttacks
+                )
                 let prePinSet = Set(pins.map { "\($0.pinnerSquare)-\($0.pinnedSquare)-\($0.targetSquare)" })
-                let createsNewPin = postPins.contains {
+                if let newPin = postPins.first(where: {
                     $0.pinnerColor == sideLabel && !prePinSet.contains("\($0.pinnerSquare)-\($0.pinnedSquare)-\($0.targetSquare)")
-                }
-                if createsNewPin {
+                }) {
+                    recCreatesPin = newPin
                     motifs.append("pin")
-                    strategicMoveEffects.append("creates a new pin on an opposing piece")
+                    if newPin.pinnerSquare == move.end.notation {
+                        strategicMoveEffects.append("pins the opponent's \(newPin.pinnedPiece) on \(newPin.pinnedSquare) to the \(newPin.targetPiece) on \(newPin.targetSquare) with your \(newPin.pinnerPiece)")
+                    } else {
+                        strategicMoveEffects.append("unmasks your \(newPin.pinnerPiece) on \(newPin.pinnerSquare) to pin the opponent's \(newPin.pinnedPiece) on \(newPin.pinnedSquare) to the \(newPin.targetPiece) on \(newPin.targetSquare)")
+                    }
                     moveTriggeredCards.append("tactical_absolute_or_relative_pin")
+                }
+
+                let preEnemyPinsCount = pins.filter { $0.pinnerColor == enemyLabel }.count
+                let postEnemyPinsCount = postPins.filter { $0.pinnerColor == enemyLabel }.count
+                if preEnemyPinsCount > 0 && postEnemyPinsCount < preEnemyPinsCount {
+                    recBreaksPin = true
+                    strategicMoveEffects.append("relieves an enemy pin")
+                    moveTriggeredCards.append("tactical_breaking_enemy_pin")
                 }
 
                 // Outpost occupation
@@ -188,6 +229,105 @@ public enum FeatureExtractor {
                         moveTriggeredCards.append("endgame_king_activation")
                     }
                 }
+
+                // Exact 2D Move Delta (before vs after the move)
+                let preAttackSet = Set(attacksFromSquare(move.start, pieceKind: move.piece.kind, color: sideColor, in: position))
+                let postAttackSet = Set(postAttacks)
+
+                var newlyAttackedEnemies: [String] = []
+                var newlyAttackedEnemySquares: [String] = []
+                var newlyDefendedFriendlies: [String] = []
+                for sq in postAttacks where !preAttackSet.contains(sq) {
+                    if let target = nextBoard.position.piece(at: sq) {
+                        if target.color == enemyColor {
+                            newlyAttackedEnemies.append("\(enemyLabel) \(target.kind.description.lowercased()) on \(sq.notation)")
+                            newlyAttackedEnemySquares.append(sq.notation)
+                        } else if target.kind != .king {
+                            newlyDefendedFriendlies.append("\(sideLabel) \(target.kind.description.lowercased()) on \(sq.notation)")
+                        }
+                    }
+                }
+
+                let postFileAnalysis = analyzeFiles(in: nextBoard.position)
+                let preOpenAndSemi = Set(fileAnalysis.openFiles + (sideColor == .white ? fileAnalysis.whiteSemiOpen : fileAnalysis.blackSemiOpen))
+                let postOpenAndSemi = Set(postFileAnalysis.openFiles + (sideColor == .white ? postFileAnalysis.whiteSemiOpen : postFileAnalysis.blackSemiOpen))
+                let openedFiles = Array(postOpenAndSemi.subtracting(preOpenAndSemi)).sorted()
+
+                // Detect whether the moving piece is currently under threat on its origin square.
+                let enemyAttackMap = (sideColor == .white) ? blackAttacks : whiteAttacks
+                let friendlyAttackMap = (sideColor == .white) ? whiteAttacks : blackAttacks
+                let attackers = enemyAttackMap[move.start] ?? []
+                let defendersCount = friendlyAttackMap[move.start]?.count ?? 0
+                let movingValue = pieceValue(move.piece.kind)
+                let isUnderThreat = !attackers.isEmpty && (
+                    attackers.contains(where: { pieceValue($0.kind) < movingValue })
+                        || defendersCount == 0
+                        || attackers.count > defendersCount
+                )
+                let movingPieceUnderAttackBy: [String] = isUnderThreat
+                    ? attackers.map { "\(enemyLabel) \($0.kind.description.lowercased()) on \($0.square.notation)" }
+                    : []
+                let isDefensiveRetreat = !movingPieceUnderAttackBy.isEmpty && recCaptures == nil
+
+                var concepts: [String] = []
+                if isDefensiveRetreat {
+                    let attackerText = movingPieceUnderAttackBy.joined(separator: ", ")
+                    if !newlyAttackedEnemies.isEmpty || postAttackSet.count >= 6 {
+                        concepts.append("Safety with activity: your \(pieceLabel) on \(move.start.notation) is attacked by \(attackerText)—retreat to a safe square that keeps pressure active")
+                    } else {
+                        concepts.append("Calm retreat to safety: your \(pieceLabel) on \(move.start.notation) is attacked by \(attackerText)—step out of danger without walking into further harassment")
+                    }
+                }
+                if recIsCheckmate {
+                    concepts.append("Forcing checkmate")
+                } else if recIsCastling {
+                    concepts.append("King safety & rook activation via castling")
+                }
+                if !recForkTargets.isEmpty {
+                    concepts.append("Double attack / fork")
+                }
+                if let newPin = recCreatesPin {
+                    if newPin.pinnerSquare == move.end.notation {
+                        concepts.append("Direct pin by \(newPin.pinnerPiece) on \(newPin.pinnedPiece) (\(newPin.pinnedSquare)) against \(newPin.targetPiece) (\(newPin.targetSquare))")
+                    } else {
+                        concepts.append("Discovered pin: moving \(pieceLabel) off \(move.start.notation) unmasks your \(newPin.pinnerPiece) on \(newPin.pinnerSquare) to pin \(newPin.pinnedPiece) on \(newPin.pinnedSquare) to \(newPin.targetPiece) on \(newPin.targetSquare)")
+                    }
+                }
+                if recBreaksPin {
+                    concepts.append("Breaking an opponent's pin")
+                }
+                if !openedFiles.isEmpty {
+                    concepts.append("Opening the \(openedFiles.joined(separator: "/")) file for heavy pieces")
+                }
+                if recCaptures != nil, move.piece.kind == .pawn {
+                    concepts.append("Resolving central pawn tension and opening lines")
+                }
+                if let primaryNonPawnTarget = newlyAttackedEnemies.first(where: { !$0.contains("pawn") }) {
+                    concepts.append("Challenging an active opposing piece (\(primaryNonPawnTarget))")
+                }
+                if postAttackSet.count >= preAttackSet.count + 2 {
+                    concepts.append("Rerouting \(pieceLabel) from \(move.start.notation) to expand scope (\(preAttackSet.count) -> \(postAttackSet.count) squares)")
+                }
+                for effect in strategicMoveEffects {
+                    concepts.append(effect)
+                }
+                var seenConcepts = Set<String>()
+                let uniqueConcepts = concepts.filter { seenConcepts.insert($0).inserted }
+
+                move2DDelta = Move2DDelta(
+                    pieceKind: pieceLabel,
+                    originSquare: move.start.notation,
+                    destinationSquare: move.end.notation,
+                    newlyAttackedEnemies: newlyAttackedEnemies,
+                    newlyAttackedEnemySquares: newlyAttackedEnemySquares,
+                    newlyDefendedFriendlies: newlyDefendedFriendlies,
+                    mobilityBefore: preAttackSet.count,
+                    mobilityAfter: postAttackSet.count,
+                    openedFiles: openedFiles,
+                    moveVerifiedConcepts: uniqueConcepts,
+                    movingPieceUnderAttackBy: movingPieceUnderAttackBy,
+                    isDefensiveRetreat: isDefensiveRetreat
+                )
             }
 
             if ["d4", "d5", "e4", "e5"].contains(move.end.notation) && !recIsCastling {
@@ -201,6 +341,38 @@ public enum FeatureExtractor {
                 if phase == .opening {
                     moveTriggeredCards.append("opening_rapid_development")
                 }
+            }
+
+            // Build a move-free coaching focus cue using concrete piece + origin square notation so L1 -> L2 -> L3 share one cohesive thread.
+            let pieceRef = "your \(pieceLabel) on \(move.start.notation)"
+            if recIsCheckmate {
+                nudgeFocusCue = "delivering a mating attack with \(pieceRef)"
+            } else if recIsCastling {
+                nudgeFocusCue = "castling your king on \(move.start.notation) to safety"
+            } else if !recForkTargets.isEmpty {
+                nudgeFocusCue = "using \(pieceRef) to create a double attack"
+            } else if let newPin = recCreatesPin {
+                if newPin.pinnerSquare == move.end.notation {
+                    nudgeFocusCue = "using \(pieceRef) to pin the opponent's \(newPin.pinnedPiece) on \(newPin.pinnedSquare)"
+                } else {
+                    nudgeFocusCue = "moving \(pieceRef) to unmask your \(newPin.pinnerPiece) on \(newPin.pinnerSquare)"
+                }
+            } else if recBreaksPin {
+                nudgeFocusCue = "relieving the pin by moving \(pieceRef)"
+            } else if recCaptures != nil {
+                nudgeFocusCue = "resolving tension with \(pieceRef)"
+            } else if move2DDelta?.isDefensiveRetreat == true {
+                nudgeFocusCue = "moving your attacked \(pieceLabel) on \(move.start.notation) to safety"
+            } else if [.knight, .bishop].contains(move.piece.kind) && (move.start.rank.value == 1 || move.start.rank.value == 8) {
+                nudgeFocusCue = "developing \(pieceRef) to an active square"
+            } else if ["d4", "d5", "e4", "e5"].contains(move.end.notation) && move.piece.kind == .pawn {
+                nudgeFocusCue = "advancing \(pieceRef) to claim central space"
+            } else if move.piece.kind == .rook && strategicMoveEffects.contains(where: { $0.contains("file") || $0.contains("rank") }) {
+                nudgeFocusCue = "activating \(pieceRef) onto an open line"
+            } else if phase == .endgame && move.piece.kind == .king {
+                nudgeFocusCue = "activating \(pieceRef) toward the center"
+            } else {
+                nudgeFocusCue = "improving \(pieceRef) to a more active square"
             }
         }
 
@@ -261,6 +433,16 @@ public enum FeatureExtractor {
         var seenMoveCards = Set<String>()
         let uniqueMoveCards = moveTriggeredCards.filter { seenMoveCards.insert($0).inserted }
 
+        var validSquares = Set<String>()
+        for piece in position.pieces {
+            validSquares.insert("\(piece.kind.description.lowercased()) on \(piece.square.notation)")
+        }
+        if let postPos = postMoveBoard?.position {
+            for piece in postPos.pieces {
+                validSquares.insert("\(piece.kind.description.lowercased()) on \(piece.square.notation)")
+            }
+        }
+
         return PositionFeatures(
             sideToMove: sideLabel,
             materialBalanceWhite: materialBalance,
@@ -271,6 +453,18 @@ public enum FeatureExtractor {
             recommendedMoveCaptures: recCaptures,
             recommendedMoveIsCastling: recIsCastling,
             recommendedMoveSummary: recSummary,
+            recommendedMoveCreatesPin: recCreatesPin,
+            recommendedMoveBreaksPin: recBreaksPin,
+            recommendedMoveForkTargets: recForkTargets,
+            recommendedMoveAttackedPieces: recAttackedPieces,
+            recommendedMoveControlledCentralSquares: recControlledCentral,
+            recommendedMoveOriginSquare: recOriginSquare,
+            recommendedMoveDestinationSquare: recDestSquare,
+            recommendedMovePieceKind: recPieceKind,
+            nudgeFocusCue: nudgeFocusCue,
+            friendlyDevelopedMinors: friendlyDev,
+            enemyDevelopedMinors: enemyDev,
+            validPieceSquares: validSquares,
             hangingPieces: hanging,
             pins: pins,
             kingSafety: kingSafety,
@@ -279,8 +473,114 @@ public enum FeatureExtractor {
             tacticalMotifs: uniqueMotifs,
             imbalances: imbalances,
             matchedPlaybookCardIDs: matchedCardIDs,
-            recommendedMoveCardIDs: uniqueMoveCards
+            recommendedMoveCardIDs: uniqueMoveCards,
+            move2DDelta: move2DDelta
         )
+    }
+
+    /// Translates a UCI principal variation into concrete plain-English steps so small LLMs never misread SAN.
+    public static func describePrincipalVariation(
+        fen: String,
+        pvUCI: [String],
+        maxPlies: Int = 4
+    ) -> [String] {
+        guard let startPos = Position(fen: fen) else { return [] }
+        var board = Board(position: startPos)
+        var steps: [String] = []
+
+        for uci in pvUCI.prefix(maxPlies) {
+            let mover = board.position.sideToMove
+            let moverLabel = mover == .white ? "White" : "Black"
+            guard let parsed = EngineLANParser.parse(move: uci, for: mover, in: board.position),
+                  let movingPiece = board.position.piece(at: parsed.start)
+            else {
+                break
+            }
+            let captured = board.position.piece(at: parsed.end)
+            guard var executed = board.move(pieceAt: parsed.start, to: parsed.end) else {
+                break
+            }
+            if case .promotion = board.state, let promoted = parsed.promotedPiece {
+                executed = board.completePromotion(of: executed, to: promoted.kind)
+            }
+
+            let kindName = movingPiece.kind.description.lowercased()
+            if case .castle = executed.result {
+                steps.append("\(moverLabel) plays \(executed.san) (castles king \(parsed.start.notation)->\(parsed.end.notation))")
+            } else if let cap = captured {
+                steps.append("\(moverLabel) plays \(executed.san) (\(kindName) \(parsed.start.notation) captures \(cap.kind.description.lowercased()) on \(parsed.end.notation))")
+            } else {
+                steps.append("\(moverLabel) plays \(executed.san) (\(kindName) \(parsed.start.notation)->\(parsed.end.notation))")
+            }
+        }
+        return steps
+    }
+
+    /// Builds visual board highlights and arrows matching each graduated hint level without spoiling higher levels.
+    public static func buildBoardOverlay(
+        for level: HintLevel,
+        features: PositionFeatures,
+        opponentThreat: OpponentThreat?,
+        pvUCI: [String]
+    ) -> HintBoardOverlay {
+        var highlights: [BoardSquareHighlight] = []
+        var arrows: [BoardArrowOverlay] = []
+
+        if let threat = opponentThreat {
+            highlights.append(BoardSquareHighlight(square: threat.toSquare, role: .threat))
+        } else if features.move2DDelta?.isDefensiveRetreat == true,
+                  let origin = features.recommendedMoveOriginSquare
+        {
+            highlights.append(BoardSquareHighlight(square: origin, role: .threat))
+        }
+
+        switch level {
+        case .nudge:
+            if let origin = features.recommendedMoveOriginSquare {
+                highlights.append(BoardSquareHighlight(square: origin, role: .focusPiece))
+            }
+
+        case .idea:
+            if let origin = features.recommendedMoveOriginSquare {
+                highlights.append(BoardSquareHighlight(square: origin, role: .focusPiece))
+            }
+            let dest = features.recommendedMoveDestinationSquare
+            var targetSquares: [String] = []
+            if let delta = features.move2DDelta {
+                targetSquares.append(contentsOf: delta.newlyAttackedEnemySquares)
+            }
+            targetSquares.append(contentsOf: features.recommendedMoveControlledCentralSquares)
+
+            var seen = Set<String>()
+            for sq in targetSquares where sq != dest && seen.insert(sq).inserted {
+                highlights.append(BoardSquareHighlight(square: sq, role: .imbalanceTarget))
+                if seen.count >= 3 { break }
+            }
+
+        case .reveal:
+            if let origin = features.recommendedMoveOriginSquare,
+               let dest = features.recommendedMoveDestinationSquare
+            {
+                arrows.append(BoardArrowOverlay(fromSquare: origin, toSquare: dest, role: .primaryMove))
+            }
+            if let delta = features.move2DDelta {
+                for sq in delta.newlyAttackedEnemySquares.prefix(3) {
+                    highlights.append(BoardSquareHighlight(square: sq, role: .imbalanceTarget))
+                }
+            }
+            if pvUCI.count >= 2 {
+                let reply = pvUCI[1]
+                if reply.count >= 4 {
+                    let from = String(reply.prefix(2))
+                    let to = String(reply.dropFirst(2).prefix(2))
+                    if from != to {
+                        arrows.append(BoardArrowOverlay(fromSquare: from, toSquare: to, role: .followUp))
+                    }
+                }
+            }
+        }
+
+        return HintBoardOverlay(highlights: highlights, arrows: arrows)
     }
 
     // MARK: - Material
@@ -466,7 +766,10 @@ public enum FeatureExtractor {
                     }
                     return position.piece(at: ahead) != nil
                 }
-                if matchingPawns.count >= 4 && centralMatching.count >= 2 && !blockedCentral.isEmpty {
+                let legalTargets = attacksFromSquare(bishop.square, pieceKind: .bishop, color: color, in: position)
+                    .filter { position.piece(at: $0)?.color != color }
+                    .count
+                if legalTargets <= 2 && matchingPawns.count >= 4 && centralMatching.count >= 2 && !blockedCentral.isEmpty {
                     return bishop.square.notation
                 }
                 return nil
@@ -573,8 +876,9 @@ public enum FeatureExtractor {
 
     private static func findLeastActivePiece(for color: Piece.Color, in position: Position, phase: GamePhase) -> String? {
         guard phase != .endgame else { return nil }
+        let allowedKinds: [Piece.Kind] = phase == .opening ? [.knight, .bishop] : [.knight, .bishop, .rook]
         let candidates = position.pieces.filter {
-            $0.color == color && [.knight, .bishop, .rook].contains($0.kind)
+            $0.color == color && allowedKinds.contains($0.kind)
         }
         guard !candidates.isEmpty else { return nil }
 
@@ -880,7 +1184,7 @@ public enum FeatureExtractor {
         if !enemyBackward.isEmpty {
             matched.append("backward_pawn_and_hole")
         }
-        if hasEnemyPawnChain(enemyColor: enemyColor, in: position) {
+        if hasEnemyPawnChain(enemyColor: enemyColor, in: position) && (imbalances.gamePhase != .opening || imbalances.closedCenter) {
             matched.append("pawn_chain_base_attack")
         }
         if hasMinorityAttackStructure(for: sideColor, in: position) {
@@ -1224,7 +1528,11 @@ public enum FeatureExtractor {
 
     // MARK: - Pins
 
-    private static func detectPins(in position: Position) -> [PinInfo] {
+    private static func detectPins(
+        in position: Position,
+        whiteAttacks: [Square: [Piece]],
+        blackAttacks: [Square: [Piece]]
+    ) -> [PinInfo] {
         var pins: [PinInfo] = []
         let orthogonalDirs = [(-1, 0), (1, 0), (0, -1), (0, 1)]
         let diagonalDirs = [(-1, -1), (-1, 1), (1, -1), (1, 1)]
@@ -1255,8 +1563,10 @@ public enum FeatureExtractor {
                             firstEnemy = occupant
                         } else if let pinned = firstEnemy {
                             let isAbsolute = (occupant.kind == .king)
-                            let isHigherValueTarget = pieceValue(occupant.kind) > pieceValue(pinned.kind)
-                            if isAbsolute || isHigherValueTarget {
+                            let targetDefenders = (occupant.color == .white ? whiteAttacks[occupant.square] : blackAttacks[occupant.square]) ?? []
+                            let isTrueRelativePin = pieceValue(occupant.kind) > pieceValue(pinned.kind)
+                                && (pieceValue(occupant.kind) > pieceValue(piece.kind) || targetDefenders.isEmpty)
+                            if isAbsolute || isTrueRelativePin {
                                 let directionLabel: String
                                 if df != 0 && dr != 0 {
                                     directionLabel = "diagonal"

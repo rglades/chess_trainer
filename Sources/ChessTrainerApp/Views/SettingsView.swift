@@ -19,6 +19,9 @@ struct SettingsView: View {
     @State private var useDepthCap: Bool
     @State private var moveTimeMs: Double
 
+    // Coaching & Hints State
+    @State private var coachingPreferences: CoachingPreferences
+
     // Local AI Coach State
     @State private var providerConfig: AIProviderConfig
     @State private var discoveredLocalModels: [String] = []
@@ -39,6 +42,7 @@ struct SettingsView: View {
         _depthCap = State(initialValue: cfg.depthCap ?? 8)
         _useDepthCap = State(initialValue: cfg.depthCap != nil)
         _moveTimeMs = State(initialValue: Double(cfg.moveTimeMs))
+        _coachingPreferences = State(initialValue: controller.coachingPreferences)
         _providerConfig = State(initialValue: controller.aiProviderConfig)
     }
 
@@ -46,6 +50,7 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 appearanceSection
+                coachingSection
                 aiCoachSection
                 engineDifficultySection
             }
@@ -61,6 +66,7 @@ struct SettingsView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
                         controller.updateAppearance(appearance)
+                        controller.updateCoachingPreferences(coachingPreferences)
                         controller.updateDifficulty(resolvedDifficultyConfig)
                         controller.updateAIProvider(providerConfig)
                         appearance.colorScheme.applyToWindows()
@@ -142,6 +148,29 @@ struct SettingsView: View {
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.15), lineWidth: 1))
+            }
+        }
+    }
+
+    // MARK: - Coaching & Hints Section
+
+    @ViewBuilder
+    private var coachingSection: some View {
+        Section("Coaching & Hints") {
+            Toggle("Zen Mode (Hide Hints & Evals)", isOn: $coachingPreferences.zenMode)
+                .accessibilityIdentifier("zenModeSettingsToggle")
+
+            if !coachingPreferences.zenMode {
+                Toggle("Enable Hints", isOn: $coachingPreferences.hintsEnabled)
+                    .accessibilityIdentifier("hintsEnabledToggle")
+
+                if coachingPreferences.hintsEnabled {
+                    Toggle("Level 1: Hint", isOn: $coachingPreferences.level1Enabled)
+                    Toggle("Level 2: Positional", isOn: $coachingPreferences.level2Enabled)
+                    Toggle("Level 3: Reveal", isOn: $coachingPreferences.level3Enabled)
+                    Toggle("Board Hint Overlays & Arrows", isOn: $coachingPreferences.showBoardOverlays)
+                        .accessibilityIdentifier("boardOverlaysToggle")
+                }
             }
         }
     }

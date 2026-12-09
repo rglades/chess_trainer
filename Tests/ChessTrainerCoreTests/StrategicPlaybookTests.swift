@@ -25,6 +25,18 @@ final class StrategicPlaybookTests: XCTestCase {
             XCTAssertFalse(card.moveGuidance.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Empty guidance on \(card.id)")
             XCTAssertFalse(card.sources.isEmpty, "Expected classical/open-source attribution on \(card.id)")
 
+            let allowedAuthors = ["capablanca", "nimzowitsch", "emanuel lasker", "edward lasker", "steinitz"]
+            for source in card.sources {
+                let lowerSource = source.lowercased()
+                XCTAssertFalse(lowerSource.contains("wikibooks"), "Unexpected Wikibooks source on \(card.id): \(source)")
+                XCTAssertFalse(lowerSource.contains("chessprogramming"), "Unexpected Chessprogramming source on \(card.id): \(source)")
+                XCTAssertFalse(lowerSource.contains("lichess"), "Unexpected Lichess source on \(card.id): \(source)")
+                XCTAssertTrue(
+                    allowedAuthors.contains(where: { lowerSource.contains($0) }),
+                    "Source '\(source)' on \(card.id) is outside the 5 approved classics"
+                )
+            }
+
             let combined = (card.positionalInsight + " " + card.moveGuidance).lowercased()
             for phrase in forbiddenPhrases {
                 XCTAssertFalse(combined.contains(phrase), "Card \(card.id) contains guard-conflicting phrase '\(phrase)'")

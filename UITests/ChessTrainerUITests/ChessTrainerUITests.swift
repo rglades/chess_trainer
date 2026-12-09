@@ -2,11 +2,19 @@ import XCTest
 
 @MainActor
 final class ChessTrainerUITests: XCTestCase {
+    private struct HintAuditPayload: Decodable {
+        let factualViolations: [String]
+        let cohesionViolations: [String]
+        let wasOverriddenByGuard: Bool
+        let bestMoveSAN: String
+    }
+
     private struct HintGrade {
         let score: Int
         let letter: String
         let flags: [String]
         let isFallback: Bool
+        let wasRescuedByGuard: Bool
     }
 
     override func setUpWithError() throws {
@@ -102,9 +110,15 @@ final class ChessTrainerUITests: XCTestCase {
 
     // MARK: - Hint Grader (A+ -> F; flag anything < B-)
 
-    private func gradeHint(text: String, level: Int, isFallback: Bool) -> HintGrade {
+    private func gradeHint(
+        text: String,
+        level: Int,
+        isFallback: Bool,
+        auditJSON: String?
+    ) -> HintGrade {
         var score = 100
         var flags: [String] = []
+        var wasRescued = false
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let lower = trimmed.lowercased()
 
@@ -115,6 +129,25 @@ final class ChessTrainerUITests: XCTestCase {
         if lower.contains("unifiedassetframework") || lower.contains("error domain") || lower.contains("model catalog") {
             score -= 50
             flags.append("Raw internal error leaked to UI")
+        }
+
+        if let rawJSON = auditJSON,
+           let data = rawJSON.data(using: .utf8),
+           let audit = try? JSONDecoder().decode(HintAuditPayload.self, from: data)
+        {
+            if !audit.factualViolations.isEmpty {
+                score -= 50 * audit.factualViolations.count
+                flags.append("Factual error: \(audit.factualViolations.joined(separator: "; "))")
+            }
+            if !audit.cohesionViolations.isEmpty {
+                score -= 30 * audit.cohesionViolations.count
+                flags.append("Cohesion error: \(audit.cohesionViolations.joined(separator: "; "))")
+            }
+            if audit.wasOverriddenByGuard {
+                wasRescued = true
+                score -= 8
+                flags.append("Rescued by truth guard")
+            }
         }
 
         let forbiddenTerms = ["the engine", "stockfish", "principal variation", "centipawn", "great choice", "well done", "student"]
@@ -163,7 +196,7 @@ final class ChessTrainerUITests: XCTestCase {
         default: letter = "F"
         }
 
-        return HintGrade(score: clamped, letter: letter, flags: flags, isFallback: isFallback)
+        return HintGrade(score: clamped, letter: letter, flags: flags, isFallback: isFallback, wasRescuedByGuard: wasRescued)
     }
 
     private func exerciseHintsAndGrade(
@@ -193,10 +226,12 @@ final class ChessTrainerUITests: XCTestCase {
 
             let text = hintText.label
             let isFallback = app.staticTexts["hintFallbackNoticeLabel"].exists
-            let grade = gradeHint(text: text, level: level, isFallback: isFallback)
+            let auditJSON = hintText.value as? String
+            let grade = gradeHint(text: text, level: level, isFallback: isFallback, auditJSON: auditJSON)
 
             let preview = String(text.prefix(140)).replacingOccurrences(of: "\n", with: " ")
-            XCTContext.runActivity(named: "[Matrix Elo L\(eloLevel) | Move \(moveNumber) | Hint L\(level)] Grade \(grade.letter) (\(grade.score)/100) | \(preview)") { _ in
+            let tag = grade.wasRescuedByGuard ? " [guard-rescued]" : ""
+            XCTContext.runActivity(named: "[Matrix Elo L\(eloLevel) | Move \(moveNumber) | Hint L\(level)] Grade \(grade.letter) (\(grade.score)/100)\(tag) | \(preview)") { _ in
                 XCTAssertGreaterThanOrEqual(
                     grade.score,
                     80,

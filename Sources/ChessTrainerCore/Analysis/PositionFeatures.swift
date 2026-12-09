@@ -183,6 +183,50 @@ public struct StrategicImbalances: Sendable, Equatable {
     }
 }
 
+/// Exact 2D board difference produced by the recommended move.
+public struct Move2DDelta: Sendable, Equatable {
+    public let pieceKind: String
+    public let originSquare: String
+    public let destinationSquare: String
+    public let newlyAttackedEnemies: [String]
+    public let newlyAttackedEnemySquares: [String]
+    public let newlyDefendedFriendlies: [String]
+    public let mobilityBefore: Int
+    public let mobilityAfter: Int
+    public let openedFiles: [String]
+    public let moveVerifiedConcepts: [String]
+    public let movingPieceUnderAttackBy: [String]
+    public let isDefensiveRetreat: Bool
+
+    public init(
+        pieceKind: String,
+        originSquare: String,
+        destinationSquare: String,
+        newlyAttackedEnemies: [String] = [],
+        newlyAttackedEnemySquares: [String] = [],
+        newlyDefendedFriendlies: [String] = [],
+        mobilityBefore: Int = 0,
+        mobilityAfter: Int = 0,
+        openedFiles: [String] = [],
+        moveVerifiedConcepts: [String] = [],
+        movingPieceUnderAttackBy: [String] = [],
+        isDefensiveRetreat: Bool = false
+    ) {
+        self.pieceKind = pieceKind
+        self.originSquare = originSquare
+        self.destinationSquare = destinationSquare
+        self.newlyAttackedEnemies = newlyAttackedEnemies
+        self.newlyAttackedEnemySquares = newlyAttackedEnemySquares
+        self.newlyDefendedFriendlies = newlyDefendedFriendlies
+        self.mobilityBefore = mobilityBefore
+        self.mobilityAfter = mobilityAfter
+        self.openedFiles = openedFiles
+        self.moveVerifiedConcepts = moveVerifiedConcepts
+        self.movingPieceUnderAttackBy = movingPieceUnderAttackBy
+        self.isDefensiveRetreat = isDefensiveRetreat
+    }
+}
+
 /// Grounded, deterministic summary of chess features extracted from a position and engine move.
 public struct PositionFeatures: Sendable, Equatable {
     public let sideToMove: String
@@ -194,6 +238,18 @@ public struct PositionFeatures: Sendable, Equatable {
     public let recommendedMoveCaptures: String?
     public let recommendedMoveIsCastling: Bool
     public let recommendedMoveSummary: String?
+    public let recommendedMoveCreatesPin: PinInfo?
+    public let recommendedMoveBreaksPin: Bool
+    public let recommendedMoveForkTargets: [String]
+    public let recommendedMoveAttackedPieces: [String]
+    public let recommendedMoveControlledCentralSquares: [String]
+    public let recommendedMoveOriginSquare: String?
+    public let recommendedMoveDestinationSquare: String?
+    public let recommendedMovePieceKind: String?
+    public let nudgeFocusCue: String?
+    public let friendlyDevelopedMinors: Int
+    public let enemyDevelopedMinors: Int
+    public let validPieceSquares: Set<String>
     public let hangingPieces: [HangingPiece]
     public let pins: [PinInfo]
     public let kingSafety: KingSafetySummary
@@ -203,6 +259,7 @@ public struct PositionFeatures: Sendable, Equatable {
     public let imbalances: StrategicImbalances
     public let matchedPlaybookCardIDs: [String]
     public let recommendedMoveCardIDs: [String]
+    public let move2DDelta: Move2DDelta?
 
     public init(
         sideToMove: String,
@@ -214,6 +271,18 @@ public struct PositionFeatures: Sendable, Equatable {
         recommendedMoveCaptures: String?,
         recommendedMoveIsCastling: Bool,
         recommendedMoveSummary: String? = nil,
+        recommendedMoveCreatesPin: PinInfo? = nil,
+        recommendedMoveBreaksPin: Bool = false,
+        recommendedMoveForkTargets: [String] = [],
+        recommendedMoveAttackedPieces: [String] = [],
+        recommendedMoveControlledCentralSquares: [String] = [],
+        recommendedMoveOriginSquare: String? = nil,
+        recommendedMoveDestinationSquare: String? = nil,
+        recommendedMovePieceKind: String? = nil,
+        nudgeFocusCue: String? = nil,
+        friendlyDevelopedMinors: Int = 0,
+        enemyDevelopedMinors: Int = 0,
+        validPieceSquares: Set<String> = [],
         hangingPieces: [HangingPiece],
         pins: [PinInfo],
         kingSafety: KingSafetySummary,
@@ -222,7 +291,8 @@ public struct PositionFeatures: Sendable, Equatable {
         tacticalMotifs: [String],
         imbalances: StrategicImbalances = StrategicImbalances(),
         matchedPlaybookCardIDs: [String] = [],
-        recommendedMoveCardIDs: [String] = []
+        recommendedMoveCardIDs: [String] = [],
+        move2DDelta: Move2DDelta? = nil
     ) {
         self.sideToMove = sideToMove
         self.materialBalanceWhite = materialBalanceWhite
@@ -233,6 +303,18 @@ public struct PositionFeatures: Sendable, Equatable {
         self.recommendedMoveCaptures = recommendedMoveCaptures
         self.recommendedMoveIsCastling = recommendedMoveIsCastling
         self.recommendedMoveSummary = recommendedMoveSummary
+        self.recommendedMoveCreatesPin = recommendedMoveCreatesPin
+        self.recommendedMoveBreaksPin = recommendedMoveBreaksPin
+        self.recommendedMoveForkTargets = recommendedMoveForkTargets
+        self.recommendedMoveAttackedPieces = recommendedMoveAttackedPieces
+        self.recommendedMoveControlledCentralSquares = recommendedMoveControlledCentralSquares
+        self.recommendedMoveOriginSquare = recommendedMoveOriginSquare
+        self.recommendedMoveDestinationSquare = recommendedMoveDestinationSquare
+        self.recommendedMovePieceKind = recommendedMovePieceKind
+        self.nudgeFocusCue = nudgeFocusCue
+        self.friendlyDevelopedMinors = friendlyDevelopedMinors
+        self.enemyDevelopedMinors = enemyDevelopedMinors
+        self.validPieceSquares = validPieceSquares
         self.hangingPieces = hangingPieces
         self.pins = pins
         self.kingSafety = kingSafety
@@ -242,6 +324,7 @@ public struct PositionFeatures: Sendable, Equatable {
         self.imbalances = imbalances
         self.matchedPlaybookCardIDs = matchedPlaybookCardIDs
         self.recommendedMoveCardIDs = recommendedMoveCardIDs
+        self.move2DDelta = move2DDelta
     }
 
     /// Renders a crisp, deterministic plain-text fact sheet for the LLM prompt.
@@ -253,8 +336,16 @@ public struct PositionFeatures: Sendable, Equatable {
             lines.append("Opening: \(opening.eco) \(opening.name)")
         }
         lines.append("Material: \(materialSummary)")
+        lines.append("Development: \(sideToMove) has \(friendlyDevelopedMinors) developed minor piece(s); Opponent has \(enemyDevelopedMinors) developed minor piece(s)\(enemyDevelopedMinors == 0 ? " (all opponent minor pieces are still on their starting squares)" : "").")
         if isInCheck {
             lines.append("Current status: \(sideToMove) king is currently in check.")
+        }
+
+        if !includeMoveDetails, let cue = nudgeFocusCue {
+            if let pieceKind = recommendedMovePieceKind, let origin = recommendedMoveOriginSquare {
+                lines.append("Piece to focus on: \(sideToMove)'s \(pieceKind) on \(origin) (you may name \(origin), but do NOT reveal the destination square or exact move).")
+            }
+            lines.append("Coaching focus for this turn (do NOT name the exact move or destination square): \(cue). Keep your advice aligned with this focus—do NOT tell the player to move a different piece type.")
         }
 
         if includeMoveDetails {
@@ -272,23 +363,36 @@ public struct PositionFeatures: Sendable, Equatable {
             if recommendedMoveIsCastling {
                 lines.append("Recommended move effect: Castles the king to safety.")
             }
+            if !recommendedMoveAttackedPieces.isEmpty {
+                lines.append("Direct targets of recommended move: \(recommendedMoveAttackedPieces.joined(separator: ", ")).")
+            } else {
+                lines.append("Direct targets of recommended move: None (quiet positional/developing placement).")
+            }
+            if !recommendedMoveControlledCentralSquares.isEmpty {
+                lines.append("Central squares controlled by moved piece: \(recommendedMoveControlledCentralSquares.joined(separator: ", ")).")
+            }
             if !imbalances.recommendedMoveStrategicEffects.isEmpty {
                 lines.append("Recommended move strategic impact: " + imbalances.recommendedMoveStrategicEffects.joined(separator: "; "))
             }
         }
 
-        if !pins.isEmpty {
-            let pinStrings = pins.map { pin in
-                let kind = pin.isAbsolute ? "absolute pin" : "relative pin"
-                if pin.pinnerColor == sideToMove {
-                    return "\(sideToMove) (to move) is pinning the opponent's \(pin.pinnedPiece) on \(pin.pinnedSquare) to the opponent's \(pin.targetPiece) on \(pin.targetSquare) with \(sideToMove)'s \(pin.pinnerPiece) on \(pin.pinnerSquare) (\(kind), \(pin.lineDirection))"
-                } else {
-                    return "Opponent's \(pin.pinnerPiece) on \(pin.pinnerSquare) is pinning \(sideToMove)'s \(pin.pinnedPiece) on \(pin.pinnedSquare) to \(sideToMove)'s \(pin.targetPiece) on \(pin.targetSquare) (\(kind), \(pin.lineDirection))"
-                }
-            }
-            lines.append("Pins on board: " + pinStrings.joined(separator: "; "))
+        if pins.isEmpty && recommendedMoveCreatesPin == nil && !recommendedMoveBreaksPin {
+            lines.append("Pins on board: NONE — there are no pins on the board and the recommended move does NOT create or break any pin (do NOT mention pins).")
         } else {
-            lines.append("Pins on board: None")
+            if !pins.isEmpty {
+                let pinStrings = pins.map { pin in
+                    let kind = pin.isAbsolute ? "absolute pin" : "relative pin"
+                    if pin.pinnerColor == sideToMove {
+                        return "\(sideToMove) (to move) is pinning the opponent's \(pin.pinnedPiece) on \(pin.pinnedSquare) to the opponent's \(pin.targetPiece) on \(pin.targetSquare) with \(sideToMove)'s \(pin.pinnerPiece) on \(pin.pinnerSquare) (\(kind), \(pin.lineDirection))"
+                    } else {
+                        return "Opponent's \(pin.pinnerPiece) on \(pin.pinnerSquare) is pinning \(sideToMove)'s \(pin.pinnedPiece) on \(pin.pinnedSquare) to \(sideToMove)'s \(pin.targetPiece) on \(pin.targetSquare) (\(kind), \(pin.lineDirection))"
+                    }
+                }
+                lines.append("Pins on board: " + pinStrings.joined(separator: "; "))
+            }
+            if includeMoveDetails, let newPin = recommendedMoveCreatesPin {
+                lines.append("Pin created by recommended move: \(sideToMove)'s \(newPin.pinnerPiece) on \(newPin.pinnerSquare) pins opponent's \(newPin.pinnedPiece) on \(newPin.pinnedSquare) to \(newPin.targetPiece) on \(newPin.targetSquare).")
+            }
         }
 
         if !hangingPieces.isEmpty {
@@ -298,7 +402,13 @@ public struct PositionFeatures: Sendable, Equatable {
             }
             lines.append("Undefended pieces: " + hangingStrings.joined(separator: "; "))
         } else {
-            lines.append("Undefended pieces: None")
+            lines.append("Undefended pieces: NONE — no pieces are hanging or undefended (do NOT claim any piece is hanging or undefended).")
+        }
+
+        if recommendedMoveForkTargets.isEmpty {
+            lines.append("Fork status: NONE — recommended move does NOT fork multiple pieces (do NOT mention a fork).")
+        } else if includeMoveDetails {
+            lines.append("Fork created: simultaneously attacks \(recommendedMoveForkTargets.joined(separator: " and ")).")
         }
 
         var safetyDetails = "White \(kingSafety.whiteStatus) (nearby opposing pieces: \(kingSafety.whiteNearbyAttackers)); Black \(kingSafety.blackStatus) (nearby opposing pieces: \(kingSafety.blackNearbyAttackers))"
@@ -365,7 +475,9 @@ public struct PositionFeatures: Sendable, Equatable {
             imbalanceNotes.append("Black 2nd-rank infiltration: \(imbalances.blackSeventhRankPieces.joined(separator: ", "))")
         }
         if let passive = imbalances.leastActiveFriendlyPiece {
-            imbalanceNotes.append("\(sideToMove) least active piece: \(passive)")
+            if recommendedMovePieceKind == nil || passive.hasPrefix(recommendedMovePieceKind!) {
+                imbalanceNotes.append("\(sideToMove) least active piece: \(passive)")
+            }
         }
         if !imbalanceNotes.isEmpty {
             lines.append("Strategic imbalances: " + imbalanceNotes.joined(separator: "; "))

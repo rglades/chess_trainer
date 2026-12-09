@@ -1,5 +1,10 @@
 import ChessTrainerCore
 import SwiftUI
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
 
 struct MoveHistoryView: View {
     let controller: GameController
@@ -8,9 +13,15 @@ struct MoveHistoryView: View {
     var isWideLayout: Bool = false
 
     @State private var isHintCollapsed = false
+    @State private var isPreparingExternalAI = false
+    @State private var copiedFeedback = false
+    @State private var showResignConfirmation = false
 
     private var isHintExpanded: Bool {
-        controller.isHintAvailable && controller.currentHint != nil && !isHintCollapsed
+        let canShow = controller.isReviewingHistory
+            ? (controller.displayedHint != nil)
+            : (controller.shouldShowHintsUI && controller.currentHint != nil)
+        return canShow && !isHintCollapsed
     }
 
     var body: some View {
@@ -18,23 +29,52 @@ struct MoveHistoryView: View {
             // Status & Opening Banner
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Text(controller.statusMessage)
-                        .font(.headline)
-                        .accessibilityIdentifier("statusMessageLabel")
-                        .accessibilityValue(
-                            ProcessInfo.processInfo.arguments.contains("-UITesting")
-                                ? controller.legalMovesUCI.joined(separator: ",")
-                                : ""
-                        )
+                    if let reviewPly = controller.reviewPlyIndex {
+                        Text(reviewPly == 0 ? "Reviewing Starting Position" : "Reviewing Move \(reviewPly)")
+                            .font(.headline)
+                            .foregroundStyle(.orange)
+                    } else {
+                        Text(controller.statusMessage)
+                            .font(.headline)
+                            .accessibilityIdentifier("statusMessageLabel")
+                            .accessibilityValue(
+                                ProcessInfo.processInfo.arguments.contains("-UITesting")
+                                    ? controller.legalMovesUCI.joined(separator: ",")
+                                    : ""
+                            )
+                    }
                     Spacer()
-                    if controller.isEngineThinking {
+                    if controller.isReviewingHistory {
+                        HStack(spacing: 6) {
+                            Button {
+                                controller.stepReview(delta: -1)
+                            } label: {
+                                Image(systemName: "chevron.left")
+                            }
+                            .disabled(!controller.canStepReviewBackward)
+
+                            Button {
+                                controller.stepReview(delta: 1)
+                            } label: {
+                                Image(systemName: "chevron.right")
+                            }
+                            .disabled(!controller.canStepReviewForward)
+
+                            Button("Live") {
+                                controller.exitReviewMode()
+                            }
+                            .font(.caption.weight(.semibold))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    } else if controller.isEngineThinking {
                         ProgressView()
                             .controlSize(.small)
                     }
                 }
 
                 HStack {
-                    Text(controller.currentOpening?.displayTitle ?? "Starting Position")
+                    Text(controller.displayedOpening?.displayTitle ?? "Starting Position")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -46,13 +86,15 @@ struct MoveHistoryView: View {
 
             Divider()
 
-            // Balance Meter + Move List (temporarily tucked away on compact portrait while a hint is expanded so the hint fills the bottom half cleanly)
-            if isWideLayout || !isHintExpanded {
+            // Balance Meter + Move List (kept visible during history review so user can tap across moves)
+            if isWideLayout || controller.isReviewingHistory || !isHintExpanded {
                 HStack(alignment: .top, spacing: 10) {
-                    EvalBarView(
-                        evaluation: controller.currentEvaluation,
-                        isFlipped: controller.isFlipped
-                    )
+                    if !controller.isZenMode {
+                        EvalBarView(
+                            evaluation: controller.displayedEvaluation,
+                            isFlipped: controller.isFlipped
+                        )
+                    }
 
                     ScrollViewReader { proxy in
                         ScrollView {
@@ -133,33 +175,131 @@ struct MoveHistoryView: View {
 
                 Spacer()
 
-                Button(role: .destructive) {
-                    controller.resign()
-                } label: {
-                    Text("Resign")
-                }
-                .disabled(controller.isGameOver)
-                .accessibilityIdentifier("resignButton")
+                moreActionsMenu
             }
             .buttonStyle(.bordered)
             .labelStyle(.iconOnly)
+        }
+        .alert("Resign Game?", isPresented: $showResignConfirmation) {
+            Button("Resign", role: .destructive) {
+                controller.resign()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Are you sure you want to resign the current game?")
+        }
+    }
+
+    private var moreActionsMenu: some View {
+        Menu {
+            Button {
+                controller.toggleZenMode()
+            } label: {
+                Label(
+                    controller.isZenMode ? "Exit Zen Mode" : "Zen Mode",
+                    systemImage: controller.isZenMode ? "leaf.fill" : "leaf"
+                )
+            }
+            .accessibilityIdentifier("zenModeButton")
+
+            Button {
+                Task { await copyExternalPromptOnly() }
+            } label: {
+                Label(
+                    copiedFeedback ? "Copied AI Prompt" : "Copy AI Coaching Prompt",
+                    systemImage: copiedFeedback ? "checkmark" : "doc.on.doc"
+                )
+            }
+            .disabled(isPreparingExternalAI)
+            .accessibilityIdentifier("copyCoachPromptButton")
+
+            Divider()
+
+            Button(role: .destructive) {
+                showResignConfirmation = true
+            } label: {
+                Label("Resign Game", systemImage: "flag")
+            }
+            .disabled(controller.isGameOver)
+            .accessibilityIdentifier("resignButton")
+        } label: {
+            Label(
+                copiedFeedback ? "Copied Prompt" : "More",
+                systemImage: isPreparingExternalAI
+                    ? "hourglass"
+                    : (copiedFeedback ? "checkmark" : "ellipsis")
+            )
+        }
+        .help("More actions")
+        .accessibilityIdentifier("moreActionsMenu")
+    }
+
+    private func copyExternalPromptOnly() async {
+        isPreparingExternalAI = true
+        defer { isPreparingExternalAI = false }
+
+        let prompt = await controller.buildExternalCoachPrompt(question: nil)
+        copyToClipboard(prompt)
+        flashCopiedFeedback()
+    }
+
+    private func copyToClipboard(_ text: String) {
+        #if os(iOS)
+        UIPasteboard.general.string = text
+        #elseif os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        #endif
+    }
+
+    private func flashCopiedFeedback() {
+        copiedFeedback = true
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            copiedFeedback = false
         }
     }
 
     @ViewBuilder
     private func moveCell(_ record: MoveRecord) -> some View {
-        HStack(spacing: 4) {
-            Text(record.san)
-                .font(.callout.monospaced())
-            if let eval = record.evaluation {
-                Text(eval.shortDisplayString)
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(evalColor(for: eval))
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 1)
-                    .background(Color.secondary.opacity(0.14), in: RoundedRectangle(cornerRadius: 4))
+        let targetPly = record.id + 1
+        let isSelected = controller.reviewPlyIndex == targetPly
+        Button {
+            if isSelected {
+                controller.exitReviewMode()
+            } else {
+                controller.selectReviewPly(targetPly)
             }
+        } label: {
+            HStack(spacing: 4) {
+                Text(record.san)
+                    .font(.callout.monospaced())
+                if !controller.isZenMode {
+                    if record.hasSavedHints {
+                        Image(systemName: "lightbulb.fill")
+                            .font(.system(size: 9))
+                            .foregroundStyle(.yellow)
+                    }
+                    if let eval = record.evaluation {
+                        Text(eval.shortDisplayString)
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(evalColor(for: eval))
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Color.secondary.opacity(0.14), in: RoundedRectangle(cornerRadius: 4))
+                    }
+                }
+            }
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(
+                isSelected ? Color.accentColor.opacity(0.22) : Color.clear,
+                in: RoundedRectangle(cornerRadius: 5)
+            )
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("moveCell_\(targetPly)")
     }
 
     private func evalColor(for eval: EngineEvaluation) -> Color {
