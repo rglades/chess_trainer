@@ -153,17 +153,20 @@ public enum HintPromptBuilder {
         case .nudge:
             "You are an insightful chess coach giving a crisp 1-sentence Level 1 hint before the player moves."
         case .idea:
-            "You are an insightful chess coach teaching the player HOW to think about this decision and asking a guiding question."
+            "You are an insightful chess coach teaching the overarching strategic plan (pawn structure, central tension, king safety, or piece harmony) and asking a guiding question."
         case .reveal:
             "You are an insightful chess coach revealing the best move and explaining the strategic why behind it."
         }
+        let noLeakRule = level < .reveal
+            ? "\n5. NEVER name or suggest any specific move (SAN like Nf3 or dxe5), capture target, pawn push, or destination square — save the exact move for Level 3."
+            : ""
         return """
         \(levelRole)
         Rules:
         1. Coach the player's thinking (threat, principle, trade-off)—never open with praise ("Great choice", "Well done") and never say "Stockfish", "the engine", "centipawn", "principal variation", or "student".
         2. ONLY reference squares explicitly written in the Coaching Brief below. NEVER invent extra squares, diagonals (like a1-h8), or files not listed in the brief.
         3. Never write vague filler like "in question", "under analysis", "the recommended move", or "in this position".
-        4. Match tone to the evaluation (frame negative evaluations as practical defense or counterplay, never winning).
+        4. Match tone to the evaluation (frame negative evaluations as practical defense or counterplay, never winning).\(noLeakRule)
         """
     }
 
@@ -226,9 +229,6 @@ public enum HintPromptBuilder {
                 if !delta.moveVerifiedConcepts.isEmpty {
                     parts.append("Coaching theme: \(delta.moveVerifiedConcepts.joined(separator: "; "))")
                 }
-                if !delta.newlyAttackedEnemies.isEmpty {
-                    parts.append("Target enemy pieces/squares to consider: \(delta.newlyAttackedEnemies.joined(separator: ", "))")
-                }
                 if !delta.openedFiles.isEmpty {
                     parts.append("Lines that can open: \(delta.openedFiles.joined(separator: ", ")) file(s)")
                 }
@@ -238,9 +238,6 @@ public enum HintPromptBuilder {
 
             var relevantSquares = Set<String>()
             if let origin = features.recommendedMoveOriginSquare { relevantSquares.insert(origin) }
-            if let delta = features.move2DDelta {
-                relevantSquares.formUnion(delta.newlyAttackedEnemySquares)
-            }
             for pin in features.pins {
                 relevantSquares.insert(pin.pinnerSquare)
                 relevantSquares.insert(pin.pinnedSquare)
@@ -249,23 +246,27 @@ public enum HintPromptBuilder {
             for hp in features.hangingPieces {
                 relevantSquares.insert(hp.square)
             }
-            let compactNotes = compactBoardFactLines(for: features, includeMoveDetails: false, relevantSquares: relevantSquares)
+            let compactNotes = compactBoardFactLines(
+                for: features,
+                includeMoveDetails: false,
+                includeStructuralImbalances: true,
+                excludedDestinationSquare: features.recommendedMoveDestinationSquare,
+                relevantSquares: relevantSquares
+            )
             parts.append(contentsOf: compactNotes)
 
             if features.pins.isEmpty {
                 parts.append("Verified tactics: Pins=NONE, Forks=NONE\(features.hangingPieces.isEmpty ? ", Hanging=NONE" : "").")
             }
 
-            let moveCardIDs = Set(features.recommendedMoveCardIDs)
-            if !moveCardIDs.isEmpty,
-               let moveCard = selectCoachingCards(for: context, playbook: playbook).first(where: { moveCardIDs.contains($0.id) })
-            {
-                parts.append("Theory principle: \(moveCard.positionalInsight)")
+            if let topCard = selectCoachingCards(for: context, playbook: playbook).first {
+                parts.append("Overarching theme (\(topCard.title)): \(topCard.positionalInsight)")
+                parts.append("How to think about the move: \(topCard.moveGuidance)")
             }
             if let prior = context.priorHints.last {
                 parts.append("Level 1 hint already shown: \"\(prior.text)\" (build on this without repeating it).")
             }
-            parts.append("Task: Coach the player on HOW to think about this decision (threat, principle, or trade-off) and ask one guiding question so they can find the move themselves.")
+            parts.append("Task: Teach the overarching strategic plan (such as pawn structure, central tension, king safety, or piece harmony) in 2 to 3 sentences and ask one guiding question so the player can discover the move themselves. Do NOT suggest any specific move, capture, or destination square.")
 
         case .reveal:
             parts.append("Best move to reveal: \(context.analysis.bestMoveSAN)")
@@ -364,6 +365,8 @@ public enum HintPromptBuilder {
     private static func compactBoardFactLines(
         for features: PositionFeatures,
         includeMoveDetails: Bool,
+        includeStructuralImbalances: Bool = false,
+        excludedDestinationSquare: String? = nil,
         relevantSquares: Set<String>? = nil
     ) -> [String] {
         var lines: [String] = []
@@ -393,17 +396,23 @@ public enum HintPromptBuilder {
         }
 
         var imbalanceNotes: [String] = []
-        if includeMoveDetails, let pair = features.imbalances.bishopPairHolder { imbalanceNotes.append("\(pair) bishop pair") }
+        if includeMoveDetails || includeStructuralImbalances, let pair = features.imbalances.bishopPairHolder {
+            imbalanceNotes.append("\(pair) bishop pair")
+        }
         if !features.imbalances.openFiles.isEmpty { imbalanceNotes.append("open file(s) \(features.imbalances.openFiles.joined(separator: ", "))") }
-        let relevantBadWhite = features.imbalances.whiteBadBishops.filter { relevantSquares?.contains($0) ?? includeMoveDetails }
-        let relevantBadBlack = features.imbalances.blackBadBishops.filter { relevantSquares?.contains($0) ?? includeMoveDetails }
+        let relevantBadWhite = features.imbalances.whiteBadBishops.filter { relevantSquares?.contains($0) ?? (includeMoveDetails || includeStructuralImbalances) }
+        let relevantBadBlack = features.imbalances.blackBadBishops.filter { relevantSquares?.contains($0) ?? (includeMoveDetails || includeStructuralImbalances) }
         if !relevantBadWhite.isEmpty { imbalanceNotes.append("White hemmed-in bishop on \(relevantBadWhite.joined(separator: ", "))") }
         if !relevantBadBlack.isEmpty { imbalanceNotes.append("Black hemmed-in bishop on \(relevantBadBlack.joined(separator: ", "))") }
-        if includeMoveDetails, !features.imbalances.whiteOutposts.isEmpty {
-            imbalanceNotes.append("White outpost(s): \(features.imbalances.whiteOutposts.joined(separator: ", "))")
-        }
-        if includeMoveDetails, !features.imbalances.blackOutposts.isEmpty {
-            imbalanceNotes.append("Black outpost(s): \(features.imbalances.blackOutposts.joined(separator: ", "))")
+        if includeMoveDetails || includeStructuralImbalances {
+            let whiteOutposts = features.imbalances.whiteOutposts.filter { $0 != excludedDestinationSquare }
+            let blackOutposts = features.imbalances.blackOutposts.filter { $0 != excludedDestinationSquare }
+            if !whiteOutposts.isEmpty {
+                imbalanceNotes.append("White outpost(s): \(whiteOutposts.joined(separator: ", "))")
+            }
+            if !blackOutposts.isEmpty {
+                imbalanceNotes.append("Black outpost(s): \(blackOutposts.joined(separator: ", "))")
+            }
         }
         if !imbalanceNotes.isEmpty {
             lines.append("Imbalances: \(imbalanceNotes.joined(separator: "; ")).")

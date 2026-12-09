@@ -85,8 +85,17 @@ final class GameControllerTests: XCTestCase {
     }
 
     func testGraduatedHintsProgression() async throws {
+        let suiteName = "testGraduatedHintsProgression-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
         let engine = MockEngine()
-        let controller = GameController(engine: engine, hintService: MockHintService(isModelAvailable: true))
+        let controller = GameController(
+            engine: engine,
+            hintService: MockHintService(isModelAvailable: true),
+            coachingPreferences: CoachingPreferences(),
+            defaults: defaults
+        )
 
         XCTAssertTrue(controller.isHintAvailable)
         XCTAssertNil(controller.currentHintLevel)
@@ -196,6 +205,10 @@ final class GameControllerTests: XCTestCase {
     }
 
     func testZenModeHidesHintsAndOverlaysAndPreservesPreferences() async throws {
+        let suiteName = "testZenMode-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
         let controller = GameController(
             engine: MockEngine(),
             hintService: MockHintService(isModelAvailable: true),
@@ -207,7 +220,8 @@ final class GameControllerTests: XCTestCase {
                 level3Enabled: true,
                 showBoardOverlays: true,
                 zenMode: false
-            )
+            ),
+            defaults: defaults
         )
 
         XCTAssertTrue(controller.shouldShowHintsUI)

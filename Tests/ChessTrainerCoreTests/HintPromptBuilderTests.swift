@@ -57,6 +57,9 @@ final class HintPromptBuilderTests: XCTestCase {
         let ideaCtx = GroundedHintContext(analysis: analysis, features: features, sideToMove: .black, level: .idea)
         let compactIdea = HintPromptBuilder.buildCompactOnDevicePrompt(for: ideaCtx)
         XCTAssertTrue(compactIdea.contains("Piece to focus on: Black's bishop on f8"))
+        XCTAssertTrue(compactIdea.contains("Overarching theme ("))
+        XCTAssertTrue(compactIdea.contains("How to think about the move:"))
+        XCTAssertFalse(compactIdea.contains("Target enemy pieces/squares"))
         XCTAssertFalse(compactIdea.contains("Bc5"))
         XCTAssertFalse(compactIdea.contains("Do NOT reveal"))
 

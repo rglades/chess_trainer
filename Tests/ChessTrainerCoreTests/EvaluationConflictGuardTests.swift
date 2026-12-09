@@ -245,4 +245,44 @@ final class EvaluationConflictGuardTests: XCTestCase {
         )
         XCTAssertTrue(badDiag.contains(where: { $0.contains("a1-h8 diagonal") }))
     }
+
+    func testBlocksCaptureAndAlternativeMoveLeaksBeforeLevel3() {
+        let fen = "rnbqkbnr/ppp2ppp/4p3/3p4/3PP3/8/PPP2PPP/RNBQKBNR w KQkq - 0 3"
+        let position = Position(fen: fen)!
+        let features = FeatureExtractor.extract(position: position, recommendedMoveSAN: "exd5")
+        let analysis = EngineAnalysis(
+            fen: fen,
+            bestMoveUCI: "e4d5",
+            bestMoveSAN: "exd5",
+            evaluation: .centipawns(35),
+            principalVariationUCI: ["e4d5", "e6d5"],
+            principalVariationSAN: ["exd5", "exd5"],
+            depth: 12
+        )
+        let ideaContext = GroundedHintContext(analysis: analysis, features: features, sideToMove: .white, level: .idea)
+
+        let captureLeak = EvaluationConflictGuard.validate(
+            explanation: "Capture the d5 pawn to open the e-file. How does that help your development?",
+            context: ideaContext
+        )
+        XCTAssertTrue(captureLeak.wasOverriddenByGuard)
+
+        let takeLeak = EvaluationConflictGuard.validate(
+            explanation: "Take on d5 to resolve central tension right away. What changes in the center?",
+            context: ideaContext
+        )
+        XCTAssertTrue(takeLeak.wasOverriddenByGuard)
+
+        let altMoveLeak = EvaluationConflictGuard.validate(
+            explanation: "Consider playing Nf3 to maintain central tension. How can you coordinate your pieces?",
+            context: ideaContext
+        )
+        XCTAssertTrue(altMoveLeak.wasOverriddenByGuard)
+
+        let cleanStrategicHint = EvaluationConflictGuard.validate(
+            explanation: "Central pawn tension shapes how both armies develop. Should you maintain the tension while mobilizing minor pieces or resolve it now?",
+            context: ideaContext
+        )
+        XCTAssertFalse(cleanStrategicHint.wasOverriddenByGuard)
+    }
 }

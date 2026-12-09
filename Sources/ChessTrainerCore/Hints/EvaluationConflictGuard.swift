@@ -556,12 +556,53 @@ public enum EvaluationConflictGuard {
         if containsMoveLeak(text: text, bestMoveSAN: context.analysis.bestMoveSAN) {
             return true
         }
-        if let dest = context.features.recommendedMoveDestinationSquare {
+        let uci = context.analysis.bestMoveUCI.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if uci.count >= 4, text.lowercased().contains(uci) {
+            return true
+        }
+
+        if let dest = context.features.recommendedMoveDestinationSquare,
+           dest != context.features.recommendedMoveOriginSquare
+        {
+            let lowerText = text.lowercased()
             let escapedDest = NSRegularExpression.escapedPattern(for: dest)
-            if matchesRegex(#"\b(to|on|square)\s+"# + escapedDest + #"\b"#, in: text.lowercased()) {
+            let directActionPattern = #"\b(to|on|onto|into|at|square|capture|captures|capturing|take|takes|taking|exchange|exchanging|push|pushing|advance|advancing|play|playing|move|moving|land|landing|occupy|occupying|grab|win|winning|trade|trading)\s+(?:the\s+)?(?:opponent's\s+|enemy\s+|black's\s+|white's\s+)?(?:(?:pawn|knight|bishop|rook|queen)\s+(?:on\s+|at\s+)?)?"# + escapedDest + #"\b"#
+            if matchesRegex(directActionPattern, in: lowerText) {
                 return true
             }
+
+            let actionVerbs = #"\b(capture|captures|capturing|take|takes|taking|exchange|exchanging|trade|trading|push|pushing|advance|advancing|play|playing|move to|resolve)\b"#
+            for sentence in splitSentences(lowerText) {
+                if matchesRegex(#"\b"# + escapedDest + #"\b"#, in: sentence),
+                   matchesRegex(actionVerbs, in: sentence)
+                {
+                    return true
+                }
+            }
         }
+
+        if let position = Position(fen: context.analysis.fen) {
+            let punctuation = CharacterSet(charactersIn: ".,?!:;\"'()[]")
+            let rawTokens = text.split(whereSeparator: { $0.isWhitespace })
+            let bareSquareVerbs: Set<String> = ["play", "push", "advance", "try", "consider", "with", "like"]
+            for index in rawTokens.indices {
+                let token = String(rawTokens[index]).trimmingCharacters(in: punctuation)
+                guard token.count >= 2, token.count <= 7 else { continue }
+                if token.count == 2 {
+                    let isLowerSquare = token.allSatisfy { $0.isLowercase || $0.isNumber }
+                    if isLowerSquare {
+                        let prev = index > 0
+                            ? String(rawTokens[index - 1]).trimmingCharacters(in: punctuation).lowercased()
+                            : ""
+                        guard bareSquareVerbs.contains(prev) else { continue }
+                    }
+                }
+                if Move(san: token, position: position) != nil {
+                    return true
+                }
+            }
+        }
+
         return false
     }
 
