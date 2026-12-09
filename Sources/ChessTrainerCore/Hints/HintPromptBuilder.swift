@@ -198,8 +198,13 @@ public enum HintPromptBuilder {
             } else {
                 parts.append("Immediate threat: none — you have time to improve your position.")
             }
-            if let delta = features.move2DDelta, !delta.moveVerifiedConcepts.isEmpty {
-                parts.append("Coaching theme: \(delta.moveVerifiedConcepts.prefix(2).joined(separator: "; "))")
+            if let delta = features.move2DDelta {
+                let filteredConcepts = Self.conceptsWithoutDestinationLeak(delta.moveVerifiedConcepts, features: features)
+                if !filteredConcepts.isEmpty {
+                    parts.append("Coaching theme: \(filteredConcepts.prefix(2).joined(separator: "; "))")
+                } else if let cue = features.nudgeFocusCue {
+                    parts.append("Goal: \(cue)")
+                }
             } else if let cue = features.nudgeFocusCue {
                 parts.append("Goal: \(cue)")
             }
@@ -226,8 +231,9 @@ public enum HintPromptBuilder {
                 parts.append("Immediate opponent threat: none — you have time to improve your position.")
             }
             if let delta = features.move2DDelta {
-                if !delta.moveVerifiedConcepts.isEmpty {
-                    parts.append("Coaching theme: \(delta.moveVerifiedConcepts.joined(separator: "; "))")
+                let filteredConcepts = Self.conceptsWithoutDestinationLeak(delta.moveVerifiedConcepts, features: features)
+                if !filteredConcepts.isEmpty {
+                    parts.append("Coaching theme: \(filteredConcepts.joined(separator: "; "))")
                 }
                 if !delta.openedFiles.isEmpty {
                     parts.append("Lines that can open: \(delta.openedFiles.joined(separator: ", ")) file(s)")
@@ -360,6 +366,21 @@ public enum HintPromptBuilder {
         }
 
         return parts.joined(separator: "\n")
+    }
+
+    private static func conceptsWithoutDestinationLeak(
+        _ concepts: [String],
+        features: PositionFeatures
+    ) -> [String] {
+        guard let dest = features.recommendedMoveDestinationSquare,
+              dest != features.recommendedMoveOriginSquare
+        else {
+            return concepts
+        }
+        let pattern = #"\b"# + NSRegularExpression.escapedPattern(for: dest.lowercased()) + #"\b"#
+        return concepts.filter { concept in
+            concept.lowercased().range(of: pattern, options: .regularExpression) == nil
+        }
     }
 
     private static func compactBoardFactLines(

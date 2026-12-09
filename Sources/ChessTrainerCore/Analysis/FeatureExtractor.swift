@@ -359,8 +359,8 @@ public enum FeatureExtractor {
                 }
             } else if recBreaksPin {
                 nudgeFocusCue = "relieving the pin by moving \(pieceRef)"
-            } else if let capture = recCaptures {
-                nudgeFocusCue = "resolving tension with \(pieceRef) (\(capture))"
+            } else if recCaptures != nil {
+                nudgeFocusCue = "resolving tension with \(pieceRef)"
             } else if move2DDelta?.isDefensiveRetreat == true {
                 nudgeFocusCue = "moving your attacked \(pieceLabel) on \(move.start.notation) to safety"
             } else if [.knight, .bishop].contains(move.piece.kind) && (move.start.rank.value == 1 || move.start.rank.value == 8) {

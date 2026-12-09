@@ -261,11 +261,22 @@ final class EvaluationConflictGuardTests: XCTestCase {
         )
         let ideaContext = GroundedHintContext(analysis: analysis, features: features, sideToMove: .white, level: .idea)
 
+        XCTAssertFalse(features.nudgeFocusCue?.contains("captures") == true)
+        XCTAssertFalse(features.nudgeFocusCue?.contains("d5") == true)
+
         let captureLeak = EvaluationConflictGuard.validate(
             explanation: "Capture the d5 pawn to open the e-file. How does that help your development?",
             context: ideaContext
         )
         XCTAssertTrue(captureLeak.wasOverriddenByGuard)
+        XCTAssertFalse(captureLeak.text.contains("captures"))
+        XCTAssertFalse(captureLeak.text.contains("d5"))
+
+        let nudgeFallback = EvaluationConflictGuard.cohesiveGroundedFallback(
+            for: GroundedHintContext(analysis: analysis, features: features, sideToMove: .white, level: .nudge)
+        )
+        XCTAssertFalse(nudgeFallback.contains("captures"))
+        XCTAssertFalse(nudgeFallback.contains("d5"))
 
         let takeLeak = EvaluationConflictGuard.validate(
             explanation: "Take on d5 to resolve central tension right away. What changes in the center?",
