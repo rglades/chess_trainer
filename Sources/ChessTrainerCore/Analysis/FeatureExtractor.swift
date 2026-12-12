@@ -8,7 +8,8 @@ public enum FeatureExtractor {
     public static func extract(
         position: Position,
         recommendedMoveSAN: String? = nil,
-        opening: OpeningMatch? = nil
+        opening: OpeningMatch? = nil,
+        candidateLines: [EnginePVLine] = []
     ) -> PositionFeatures {
         let board = Board(position: position)
         let isInCheck: Bool = if case .check = board.state { true } else { false }
@@ -53,6 +54,8 @@ public enum FeatureExtractor {
         let leastActive = findLeastActivePiece(for: sideColor, in: position, phase: phase)
         let friendlyDev = developedMinorCount(for: sideColor, in: position)
         let enemyDev = developedMinorCount(for: enemyColor, in: position)
+        let friendlyBreaks = detectPawnBreaks(in: position, for: sideColor)
+        let enemyBreaks = detectPawnBreaks(in: position, for: enemyColor)
 
         // Inspect recommended move effects on a copy of the board.
         var recGivesCheck = false
@@ -430,8 +433,48 @@ public enum FeatureExtractor {
             moveTriggeredCards: moveTriggeredCards
         )
 
+        var enrichedMoveCards = moveTriggeredCards
+        var enrichedMatchedCards = matchedCardIDs
+        if let parsedMove,
+           parsedMove.piece.kind == .pawn,
+           let matchedBreak = friendlyBreaks.first(where: {
+               $0.pawnSquare == parsedMove.start.notation && $0.breakSquare == parsedMove.end.notation
+           })
+        {
+            enrichedMoveCards.append("minority_and_flank_pawn_breaks")
+            enrichedMatchedCards.append("minority_and_flank_pawn_breaks")
+            if !matchedBreak.targetEnemyPawns.isEmpty {
+                enrichedMoveCards.append("pawn_chain_base_attack")
+                enrichedMatchedCards.append("pawn_chain_base_attack")
+            }
+        }
+
         var seenMoveCards = Set<String>()
-        let uniqueMoveCards = moveTriggeredCards.filter { seenMoveCards.insert($0).inserted }
+        let uniqueMoveCards = enrichedMoveCards.filter { seenMoveCards.insert($0).inserted }
+
+        var seenMatchedCards = Set<String>()
+        let uniqueMatchedCards = enrichedMatchedCards.filter { seenMatchedCards.insert($0).inserted }
+
+        let positionalPlan = buildPositionalPlan(
+            position: position,
+            sideColor: sideColor,
+            sideLabel: sideLabel,
+            enemyLabel: enemyLabel,
+            isInCheck: isInCheck,
+            friendlyDev: friendlyDev,
+            enemyDev: enemyDev,
+            kingSafety: kingSafety,
+            pawnStructure: pawnStructure,
+            imbalances: imbalances,
+            parsedMove: parsedMove,
+            move2DDelta: move2DDelta,
+            recIsCastling: recIsCastling,
+            recCreatesPin: recCreatesPin,
+            recForkTargets: recForkTargets,
+            friendlyBreaks: friendlyBreaks,
+            enemyBreaks: enemyBreaks,
+            candidateLines: candidateLines
+        )
 
         var validSquares = Set<String>()
         for piece in position.pieces {
@@ -472,9 +515,10 @@ public enum FeatureExtractor {
             opening: opening,
             tacticalMotifs: uniqueMotifs,
             imbalances: imbalances,
-            matchedPlaybookCardIDs: matchedCardIDs,
+            matchedPlaybookCardIDs: uniqueMatchedCards,
             recommendedMoveCardIDs: uniqueMoveCards,
-            move2DDelta: move2DDelta
+            move2DDelta: move2DDelta,
+            positionalPlan: positionalPlan
         )
     }
 
@@ -1763,6 +1807,214 @@ public enum FeatureExtractor {
             blackPassed: b.passed,
             whiteBackward: w.backward,
             blackBackward: b.backward
+        )
+    }
+
+    // MARK: - Plan & Pawn Break Detection
+
+    public static func detectPawnBreaks(in position: Position, for color: Piece.Color) -> [PawnBreakCandidate] {
+        let dir = (color == .white) ? 1 : -1
+        let startRank = (color == .white) ? 2 : 7
+        let enemy = color.opposite
+        let centralSet: Set<String> = ["d4", "e4", "d5", "e5"]
+        let pawns = position.pieces.filter { $0.color == color && $0.kind == .pawn }
+
+        var results: [PawnBreakCandidate] = []
+        for pawn in pawns {
+            let f = pawn.square.file.number - 1
+            let r = pawn.square.rank.value
+            var candidateRanks = [r + dir]
+            if r == startRank {
+                candidateRanks.append(r + 2 * dir)
+            }
+
+            for targetRank in candidateRanks {
+                guard (2...7).contains(targetRank),
+                      let breakSq = squareAt(fileIndex: f, rankIndex: targetRank - 1)
+                else { continue }
+
+                var targets: [String] = []
+                for df in [-1, 1] {
+                    if let diagSq = squareAt(fileIndex: f + df, rankIndex: targetRank + dir - 1),
+                       let ep = position.piece(at: diagSq),
+                       ep.color == enemy,
+                       ep.kind == .pawn
+                    {
+                        targets.append(diagSq.notation)
+                    }
+                }
+                guard !targets.isEmpty else { continue }
+
+                // Check if this pawn advance is legal right now (if it's this color's turn, use Move; otherwise check empty path).
+                let isPlayableNow: Bool
+                if position.sideToMove == color {
+                    isPlayableNow = Move(san: breakSq.notation, position: position) != nil
+                } else if targetRank == r + dir {
+                    isPlayableNow = position.piece(at: breakSq) == nil
+                } else {
+                    let midSq = squareAt(fileIndex: f, rankIndex: r + dir - 1)
+                    isPlayableNow = position.piece(at: breakSq) == nil && (midSq.map { position.piece(at: $0) == nil } ?? false)
+                }
+
+                let fileLetter = fileLetters[f]
+                let targetsList = targets.sorted().joined(separator: " and ")
+                let summary = "\(fileLetter)-file pawn break from \(pawn.square.notation) challenging enemy pawn on \(targetsList)"
+                results.append(PawnBreakCandidate(
+                    pawnSquare: pawn.square.notation,
+                    breakSquare: breakSq.notation,
+                    targetEnemyPawns: targets.sorted(),
+                    isPlayableNow: isPlayableNow,
+                    summary: summary
+                ))
+            }
+        }
+
+        return results.sorted { lhs, rhs in
+            let lhsCentral = lhs.targetEnemyPawns.contains(where: { centralSet.contains($0) })
+            let rhsCentral = rhs.targetEnemyPawns.contains(where: { centralSet.contains($0) })
+            if lhsCentral != rhsCentral { return lhsCentral && !rhsCentral }
+            if lhs.isPlayableNow != rhs.isPlayableNow { return lhs.isPlayableNow && !rhs.isPlayableNow }
+            return lhs.pawnSquare < rhs.pawnSquare
+        }
+    }
+
+    private static func buildPositionalPlan(
+        position: Position,
+        sideColor: Piece.Color,
+        sideLabel: String,
+        enemyLabel: String,
+        isInCheck: Bool,
+        friendlyDev: Int,
+        enemyDev: Int,
+        kingSafety: KingSafetySummary,
+        pawnStructure: PawnStructureSummary,
+        imbalances: StrategicImbalances,
+        parsedMove: Move?,
+        move2DDelta: Move2DDelta?,
+        recIsCastling: Bool,
+        recCreatesPin: PinInfo?,
+        recForkTargets: [String],
+        friendlyBreaks: [PawnBreakCandidate],
+        enemyBreaks: [PawnBreakCandidate],
+        candidateLines: [EnginePVLine]
+    ) -> PositionalPlan {
+        let sharpness: DecisionSharpness
+        if isInCheck || move2DDelta?.isDefensiveRetreat == true {
+            sharpness = .forcingOnlyMove
+        } else if candidateLines.count >= 2 {
+            let bestCP = candidateLines[0].evaluation.centipawnEquivalent(for: sideColor)
+            let secondCP = candidateLines[1].evaluation.centipawnEquivalent(for: sideColor)
+            let gap = bestCP - secondCP
+            if gap >= 120 {
+                sharpness = .forcingOnlyMove
+            } else if gap >= 45 {
+                sharpness = .clearBestPlan
+            } else {
+                sharpness = .flexiblePlans
+            }
+        } else {
+            sharpness = .clearBestPlan
+        }
+
+        let centralSquares = ["d4", "e4", "d5", "e5"]
+        let whiteCentralPawns = centralSquares.filter {
+            guard let p = position.piece(at: Square($0)) else { return false }
+            return p.color == .white && p.kind == .pawn
+        }
+        let blackCentralPawns = centralSquares.filter {
+            guard let p = position.piece(at: Square($0)) else { return false }
+            return p.color == .black && p.kind == .pawn
+        }
+
+        let centerControlSummary: String
+        if imbalances.closedCenter {
+            centerControlSummary = "Locked central pawn structure."
+        } else if whiteCentralPawns.count >= 2 && blackCentralPawns.isEmpty {
+            centerControlSummary = "White holds a broad pawn center on \(whiteCentralPawns.joined(separator: " and "))."
+        } else if blackCentralPawns.count >= 2 && whiteCentralPawns.isEmpty {
+            centerControlSummary = "Black holds a broad pawn center on \(blackCentralPawns.joined(separator: " and "))."
+        } else if !whiteCentralPawns.isEmpty || !blackCentralPawns.isEmpty {
+            var pieces: [String] = []
+            if !whiteCentralPawns.isEmpty { pieces.append("White pawn(s) on \(whiteCentralPawns.joined(separator: ", "))") }
+            if !blackCentralPawns.isEmpty { pieces.append("Black pawn(s) on \(blackCentralPawns.joined(separator: ", "))") }
+            centerControlSummary = "Central pawn presence: \(pieces.joined(separator: "; "))."
+        } else {
+            centerControlSummary = "Open center with pieces contesting key squares."
+        }
+
+        var comparisonParts: [String] = []
+        comparisonParts.append("Development: \(sideLabel) \(friendlyDev) vs \(enemyLabel) \(enemyDev) minor piece(s)")
+        if let space = imbalances.spaceAdvantage {
+            comparisonParts.append("\(space) holds a space edge")
+        }
+        let ownKingStatus = (sideColor == .white) ? kingSafety.whiteStatus : kingSafety.blackStatus
+        let enemyKingStatus = (sideColor == .white) ? kingSafety.blackStatus : kingSafety.whiteStatus
+        comparisonParts.append("Kings: \(sideLabel) \(ownKingStatus), \(enemyLabel) \(enemyKingStatus)")
+        if let leastActive = imbalances.leastActiveFriendlyPiece {
+            comparisonParts.append("Least active piece: \(leastActive)")
+        }
+        let comparisonSummary = comparisonParts.joined(separator: "; ") + "."
+
+        var planKeywords: [String] = []
+        let strategicPlanLine: String
+        if isInCheck || move2DDelta?.isDefensiveRetreat == true, let delta = move2DDelta {
+            planKeywords.append(contentsOf: ["safe", "safety", "attack", "retreat", "defend"])
+            strategicPlanLine = "Your \(delta.pieceKind) on \(delta.originSquare) is under immediate threat—secure safety while keeping your pieces coordinated."
+        } else if let parsedMove,
+                  parsedMove.piece.kind == .pawn,
+                  let matchedBreak = friendlyBreaks.first(where: {
+                      $0.pawnSquare == parsedMove.start.notation && $0.breakSquare == parsedMove.end.notation
+                  })
+        {
+            let fileLetter = String(matchedBreak.pawnSquare.prefix(1))
+            let article = ["a", "e", "f", "h"].contains(fileLetter) ? "an" : "a"
+            let targets = matchedBreak.targetEnemyPawns.joined(separator: " and ")
+            planKeywords.append(contentsOf: ["pawn", "break", "center", "centre", "challenge", targets])
+            strategicPlanLine = "Challenge \(enemyLabel)'s pawn on \(targets) with \(article) \(fileLetter)-file pawn break from \(matchedBreak.pawnSquare)."
+        } else if recIsCastling {
+            planKeywords.append(contentsOf: ["castle", "king", "safety", "rook"])
+            strategicPlanLine = "Tuck your king to safety and connect your rooks toward the central files."
+        } else if !recForkTargets.isEmpty {
+            planKeywords.append(contentsOf: ["double attack", "fork", "tactic", "target"])
+            strategicPlanLine = "Look for a tactical strike that creates two simultaneous threats."
+        } else if recCreatesPin != nil {
+            planKeywords.append(contentsOf: ["pin", "pressure", "line"])
+            strategicPlanLine = "Exploit alignment along an open line to restrict an opposing defender."
+        } else if let parsedMove,
+                  [.knight, .bishop].contains(parsedMove.piece.kind),
+                  let delta = move2DDelta,
+                  delta.mobilityAfter > delta.mobilityBefore
+        {
+            let isBackRank = parsedMove.start.rank.value == 1 || parsedMove.start.rank.value == 8
+            planKeywords.append(contentsOf: [delta.pieceKind, delta.originSquare, "develop", "active", "center", "harmony", "scope"])
+            if isBackRank {
+                strategicPlanLine = "Mobilize your undeveloped \(delta.pieceKind) on \(delta.originSquare) toward central influence and army harmony."
+            } else {
+                strategicPlanLine = "Reroute your \(delta.pieceKind) on \(delta.originSquare) to a more active square where it gains scope and central pressure."
+            }
+        } else if let delta = move2DDelta, delta.pieceKind == "rook", !delta.openedFiles.isEmpty {
+            planKeywords.append(contentsOf: ["rook", "file", delta.originSquare, "open"])
+            strategicPlanLine = "Activate your rook on \(delta.originSquare) to contest open lines and target enemy weaknesses."
+        } else if imbalances.gamePhase == .endgame {
+            planKeywords.append(contentsOf: ["endgame", "king", "passed", "active"])
+            strategicPlanLine = "Activate your king and support passed pawns to press your endgame plan."
+        } else if let topBreak = friendlyBreaks.first(where: \.isPlayableNow) {
+            let fileLetter = String(topBreak.pawnSquare.prefix(1))
+            planKeywords.append(contentsOf: ["pawn", "break", "center", "structure"])
+            strategicPlanLine = "Look to challenge the opposing structure with a \(fileLetter)-file pawn break from \(topBreak.pawnSquare) or improve piece coordination."
+        } else {
+            planKeywords.append(contentsOf: ["coordination", "center", "improve", "piece"])
+            strategicPlanLine = "Improve piece coordination and contest central squares while watching for \(enemyLabel)'s counterplay."
+        }
+
+        return PositionalPlan(
+            sharpness: sharpness,
+            friendlyPawnBreaks: friendlyBreaks,
+            enemyPawnBreaks: enemyBreaks,
+            centerControlSummary: centerControlSummary,
+            comparisonSummary: comparisonSummary,
+            strategicPlanLine: strategicPlanLine,
+            planKeywords: planKeywords
         )
     }
 

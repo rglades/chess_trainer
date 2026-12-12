@@ -99,19 +99,15 @@ public final class FoundationModelsHintService: HintExplaining, @unchecked Senda
         let prompt = HintPromptBuilder.buildCompactOnDevicePrompt(for: context)
 
         do {
-            let session = LanguageModelSession(
+            let bestCandidate = try await generateBestDraft(
                 model: model,
-                tools: [],
-                instructions: instructions
+                instructions: instructions,
+                prompt: prompt,
+                context: context,
+                structured: true
             )
-            var candidate = try await respondStructured(session: session, model: model, prompt: prompt, level: context.level)
-            let issues = EvaluationConflictGuard.detectRetryableIssues(explanation: candidate, context: context)
-            if !issues.isEmpty {
-                let correctionPrompt = correctionPromptText(for: context, issues: issues)
-                candidate = try await respondStructured(session: session, model: model, prompt: correctionPrompt, level: context.level)
-            }
             return EvaluationConflictGuard.validate(
-                explanation: candidate,
+                explanation: bestCandidate,
                 context: context
             )
         } catch is LanguageModelSession.GenerationError {
@@ -215,6 +211,87 @@ public final class FoundationModelsHintService: HintExplaining, @unchecked Senda
             || description.contains("underlying assets")
     }
 
+    private func generateBestDraft(
+        model: SystemLanguageModel,
+        instructions: String,
+        prompt: String,
+        context: GroundedHintContext,
+        structured: Bool
+    ) async throws -> String {
+        let temperatures: [Double] = [0.15, 0.35]
+        var bestText = ""
+        var bestScore = Int.min
+
+        for temp in temperatures {
+            let session = LanguageModelSession(
+                model: model,
+                tools: [],
+                instructions: instructions
+            )
+            let candidate: String
+            if structured {
+                candidate = try await respondStructured(
+                    session: session,
+                    model: model,
+                    prompt: prompt,
+                    level: context.level,
+                    temperature: temp
+                )
+            } else {
+                let options = GenerationOptions(
+                    samplingMode: nil,
+                    temperature: temp,
+                    maximumResponseTokens: maxResponseTokens(for: context.level)
+                )
+                candidate = try await session.respond(to: prompt, options: options).content
+            }
+
+            let score = EvaluationConflictGuard.scoreCandidate(candidate, context: context)
+            if score > bestScore {
+                bestScore = score
+                bestText = candidate
+            }
+
+            // For Level 1, a crisp, guard-clean first draft can return immediately without a second pass.
+            if context.level == .nudge, score >= 70 {
+                return candidate
+            }
+        }
+
+        // If neither draft passed the guard cleanly, run one targeted correction pass on a fresh session.
+        if bestScore < 0 {
+            let issues = EvaluationConflictGuard.detectRetryableIssues(explanation: bestText, context: context)
+            let correctionPrompt = prompt + "\n\n" + correctionPromptText(for: context, issues: issues)
+            let session = LanguageModelSession(
+                model: model,
+                tools: [],
+                instructions: instructions
+            )
+            let repaired: String
+            if structured {
+                repaired = try await respondStructured(
+                    session: session,
+                    model: model,
+                    prompt: correctionPrompt,
+                    level: context.level,
+                    temperature: 0.2
+                )
+            } else {
+                let options = GenerationOptions(
+                    samplingMode: nil,
+                    temperature: 0.2,
+                    maximumResponseTokens: maxResponseTokens(for: context.level)
+                )
+                repaired = try await session.respond(to: correctionPrompt, options: options).content
+            }
+            if EvaluationConflictGuard.scoreCandidate(repaired, context: context) > bestScore {
+                bestText = repaired
+            }
+        }
+
+        return bestText
+    }
+
     private func fallbackPlainOrDeterministic(
         model: SystemLanguageModel,
         instructions: String,
@@ -222,21 +299,13 @@ public final class FoundationModelsHintService: HintExplaining, @unchecked Senda
         context: GroundedHintContext
     ) async -> GraduatedHint {
         do {
-            let simpleSession = LanguageModelSession(
+            let candidate = try await generateBestDraft(
                 model: model,
-                instructions: instructions
+                instructions: instructions,
+                prompt: prompt,
+                context: context,
+                structured: false
             )
-            let options = GenerationOptions(
-                samplingMode: nil,
-                temperature: 0.2,
-                maximumResponseTokens: maxResponseTokens(for: context.level)
-            )
-            var candidate = try await simpleSession.respond(to: prompt, options: options).content
-            let issues = EvaluationConflictGuard.detectRetryableIssues(explanation: candidate, context: context)
-            if !issues.isEmpty {
-                let correctionPrompt = correctionPromptText(for: context, issues: issues)
-                candidate = try await simpleSession.respond(to: correctionPrompt, options: options).content
-            }
             return EvaluationConflictGuard.validate(
                 explanation: candidate,
                 context: context
@@ -257,12 +326,13 @@ public final class FoundationModelsHintService: HintExplaining, @unchecked Senda
         session: LanguageModelSession,
         model: SystemLanguageModel,
         prompt: String,
-        level: HintLevel
+        level: HintLevel,
+        temperature: Double = 0.2
     ) async throws -> String {
         let maxTokens = maxResponseTokens(for: level)
         let options = GenerationOptions(
             samplingMode: nil,
-            temperature: 0.2,
+            temperature: temperature,
             maximumResponseTokens: maxTokens
         )
 

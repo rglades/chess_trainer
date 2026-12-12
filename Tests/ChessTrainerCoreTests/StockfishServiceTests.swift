@@ -43,4 +43,18 @@ final class StockfishServiceTests: XCTestCase {
             // Expected
         }
     }
+
+    func testAnalyzeMultiPVAndReset() async throws {
+        let service = StockfishService()
+        defer { Task { await service.stop() } }
+
+        let fen = FENParser.convert(position: .standard)
+        let multi = try await service.analyzeMultiPV(fen: fen, depth: 8, moveTimeMs: 600, multiPV: 3)
+        XCTAssertGreaterThanOrEqual(multi.candidateLines.count, 2)
+        XCTAssertEqual(multi.candidateLines.first?.rank, 1)
+
+        // Ensure MultiPV resets cleanly to 1 for subsequent analyze calls.
+        let single = try await service.analyze(fen: fen, depth: 6, moveTimeMs: 400)
+        XCTAssertFalse(single.bestMoveSAN.isEmpty)
+    }
 }

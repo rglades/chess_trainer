@@ -149,24 +149,31 @@ public enum HintPromptBuilder {
 
     /// Compact system instructions tailored for Apple's ~3B on-device model to focus on coaching mindset.
     public static func compactOnDeviceInstructions(for level: HintLevel) -> String {
-        let levelRole = switch level {
+        let levelRole: String
+        let styleExample: String
+        switch level {
         case .nudge:
-            "You are an insightful chess coach giving a crisp 1-sentence Level 1 hint before the player moves."
+            levelRole = "You are an insightful chess coach giving a crisp 1-sentence Level 1 hint before the player moves."
+            styleExample = "Style example (different board — NEVER copy its squares): \"Your pawn on b7 can help challenge the opponent's central control.\""
         case .idea:
-            "You are an insightful chess coach teaching the overarching strategic plan (pawn structure, central tension, king safety, or piece harmony) and asking a guiding question."
+            levelRole = "You are an insightful chess coach teaching the overarching strategic plan (pawn structure, central tension, king safety, or piece harmony) and asking a guiding question."
+            styleExample = "Style example (different board — NEVER copy its squares): \"White holds a broad pawn center on e4 and d4. Challenging a strong pawn center with a timely pawn break prevents your pieces from getting cramped. Which pawn on your queenside can strike at that center?\""
         case .reveal:
-            "You are an insightful chess coach revealing the best move and explaining the strategic why behind it."
+            levelRole = "You are an insightful chess coach revealing the best move and explaining the strategic why behind it."
+            styleExample = "Style example (different board — NEVER copy its squares): \"Play c5 to strike White's d4 pawn directly. Challenging the center immediately gains space for your pieces and prevents White from consolidating unopposed. Expect White to defend d4 or advance, opening lines for your queen and bishop.\""
         }
         let noLeakRule = level < .reveal
-            ? "\n5. NEVER name or suggest any specific move (SAN like Nf3 or dxe5), capture target, pawn push, or destination square — save the exact move for Level 3."
+            ? "\n6. NEVER name or suggest any specific move (SAN like Nf3 or dxe5), capture target, pawn push, or destination square — save the exact move for Level 3."
             : ""
         return """
         \(levelRole)
         Rules:
         1. Coach the player's thinking (threat, principle, trade-off)—never open with praise ("Great choice", "Well done") and never say "Stockfish", "the engine", "centipawn", "principal variation", or "student".
-        2. ONLY reference squares explicitly written in the Coaching Brief below. NEVER invent extra squares, diagonals (like a1-h8), or files not listed in the brief.
-        3. Never write vague filler like "in question", "under analysis", "the recommended move", or "in this position".
-        4. Match tone to the evaluation (frame negative evaluations as practical defense or counterplay, never winning).\(noLeakRule)
+        2. ONLY mention squares that appear in "Allowed squares" in the brief below. NEVER invent or extrapolate other squares, diagonals (like a1-h8), or files not listed.
+        3. Never claim a piece moves or attacks in an impossible direction (pawns only move forward along their own file or capture diagonally 1 file over).
+        4. Never write vague filler like "in question", "under analysis", "the recommended move", or "in this position".
+        5. Match tone to the evaluation (frame negative evaluations as practical defense or counterplay, never winning).\(noLeakRule)
+        \(styleExample)
         """
     }
 
@@ -178,12 +185,16 @@ public enum HintPromptBuilder {
         let features = context.features
         let evalDisplay = context.analysis.evaluation.displayString(for: context.sideToMove)
         let assessment = context.analysis.evaluation.assessment(for: context.sideToMove).rawValue
+        let allowedSquaresList = EvaluationConflictGuard.allowedSquares(for: context).sorted().joined(separator: ", ")
 
         var parts: [String] = []
         parts.append("Side to move: \(features.sideToMove)")
         parts.append("Evaluation: \(evalDisplay) (\(assessment))")
         if let opening = features.opening {
             parts.append("Opening: \(opening.eco) \(opening.name)")
+        }
+        if !allowedSquaresList.isEmpty {
+            parts.append("Allowed squares (ONLY cite squares from this list): \(allowedSquaresList)")
         }
 
         switch context.level {
@@ -263,6 +274,18 @@ public enum HintPromptBuilder {
 
             if features.pins.isEmpty {
                 parts.append("Verified tactics: Pins=NONE, Forks=NONE\(features.hangingPieces.isEmpty ? ", Hanging=NONE" : "").")
+            }
+
+            if let plan = features.positionalPlan {
+                parts.append("Center & structure: \(plan.centerControlSummary)")
+                parts.append("Positional comparison: \(plan.comparisonSummary)")
+                parts.append("The plan: \(plan.strategicPlanLine)")
+                let decisionNote: String = switch plan.sharpness {
+                case .forcingOnlyMove: "Only one move holds the position cleanly."
+                case .clearBestPlan: "One clear strategic plan stands out."
+                case .flexiblePlans: "Several playable plans exist; focus on the core positional theme."
+                }
+                parts.append("Decision type: \(decisionNote)")
             }
 
             if let topCard = selectCoachingCards(for: context, playbook: playbook).first {

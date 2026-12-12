@@ -296,4 +296,46 @@ final class EvaluationConflictGuardTests: XCTestCase {
         )
         XCTAssertFalse(cleanStrategicHint.wasOverriddenByGuard)
     }
+
+    func testSquareAllowlistAndGeometryRejectsImpossiblePawnAndBishopClaims() {
+        let alekhineFEN = "rnbq1rk1/ppp1ppbp/3p1np1/8/3PP3/3B1N2/PPPBQPPP/RN2K2R b KQ - 0 7"
+        let pos = Position(fen: alekhineFEN)!
+        let features = FeatureExtractor.extract(position: pos, recommendedMoveSAN: "c5")
+        let analysis = EngineAnalysis(
+            fen: alekhineFEN,
+            bestMoveUCI: "c7c5",
+            bestMoveSAN: "c5",
+            evaluation: .centipawns(15),
+            principalVariationUCI: ["c7c5"],
+            principalVariationSAN: ["c5"],
+            depth: 12
+        )
+        let l1Context = GroundedHintContext(analysis: analysis, features: features, sideToMove: .black, level: .nudge)
+
+        // Exact screenshot hallucination: pawn on c7 advancing toward empty e6
+        let hallucinated = EvaluationConflictGuard.validate(
+            explanation: "Your pawn on c7 needs to advance toward e6 to reinforce control of the center.",
+            context: l1Context
+        )
+        XCTAssertTrue(hallucinated.wasOverriddenByGuard)
+        XCTAssertFalse(hallucinated.text.contains("e6"))
+        XCTAssertFalse(hallucinated.text.contains("c5"))
+
+        let factualIssues = EvaluationConflictGuard.auditFactualAccuracy(
+            explanation: "Your bishop on c8 controls d5.",
+            context: l1Context
+        )
+        XCTAssertTrue(factualIssues.contains(where: { $0.contains("Invalid bishop geometry") }))
+
+        let goodScore = EvaluationConflictGuard.scoreCandidate(
+            "Your pawn on c7 can challenge White's center.",
+            context: l1Context
+        )
+        let badScore = EvaluationConflictGuard.scoreCandidate(
+            "Your pawn on c7 needs to advance toward e6 to reinforce control of the center.",
+            context: l1Context
+        )
+        XCTAssertGreaterThan(goodScore, 0)
+        XCTAssertLessThan(badScore, 0)
+    }
 }

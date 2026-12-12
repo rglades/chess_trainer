@@ -340,6 +340,89 @@ public enum EvaluationConflictGuard {
             }
         }
 
+        // Strict Square Allowlist: every square mentioned in prose must be grounded for this level.
+        let allowlist = allowedSquares(for: context)
+        if !allowlist.isEmpty {
+            let scrubbed = explanation
+                .replacingOccurrences(of: #"\b[a-h][1-8][-–][a-h][1-8]\b"#, with: " ", options: .regularExpression)
+            if let sqRegex = try? NSRegularExpression(pattern: #"\b([a-h][1-8])\b"#, options: [.caseInsensitive]) {
+                let fullRange = NSRange(scrubbed.startIndex..., in: scrubbed)
+                var flagged = Set<String>()
+                for match in sqRegex.matches(in: scrubbed, range: fullRange) {
+                    guard let sqRange = Range(match.range(at: 1), in: scrubbed) else { continue }
+                    let sq = scrubbed[sqRange].lowercased()
+                    if !allowlist.contains(sq), flagged.insert(sq).inserted {
+                        violations.append("Unverified square '\(sq)' outside grounded position allowlist")
+                    }
+                }
+            }
+        }
+
+        // 2D Legal Piece-Movement & Target Geometry Check: catch impossible moves like "pawn on c7 ... toward e6".
+        if let startPos = Position(fen: context.analysis.fen) {
+            let geomPattern = #"\b(pawn|knight|bishop|rook|queen|king)\s+on\s+([a-h][1-8])\b[^.!?;]*?\b(advance|advances|advancing|move|moves|moving|push|pushes|pushing|retreat|retreats|heading|head|go|goes|toward|towards|to|into|onto|reach|reaches|attack|attacks|attacking|challenge|challenges|strike|strikes|eye|eyes|control|controls|pin|pins)\b[^.!?;]*?\b([a-h][1-8])\b"#
+            if let geomRegex = try? NSRegularExpression(pattern: geomPattern, options: [.caseInsensitive]) {
+                for clause in clauses {
+                    let clauseRange = NSRange(clause.startIndex..., in: clause)
+                    for match in geomRegex.matches(in: clause, range: clauseRange) {
+                        guard let kindRange = Range(match.range(at: 1), in: clause),
+                              let origRange = Range(match.range(at: 2), in: clause),
+                              let verbRange = Range(match.range(at: 3), in: clause),
+                              let destRange = Range(match.range(at: 4), in: clause)
+                        else { continue }
+                        let kind = clause[kindRange].lowercased()
+                        let orig = clause[origRange].lowercased()
+                        let verb = clause[verbRange].lowercased()
+                        let dest = clause[destRange].lowercased()
+                        guard orig != dest else { continue }
+                        let origSq = Square(orig)
+                        let destSq = Square(dest)
+
+                        let f1 = origSq.file.number
+                        let r1 = origSq.rank.value
+                        let f2 = destSq.file.number
+                        let r2 = destSq.rank.value
+                        let df = abs(f2 - f1)
+                        let dr = abs(r2 - r1)
+
+                        switch kind {
+                        case "pawn":
+                            let pieceColor = startPos.piece(at: origSq)?.color ?? context.sideToMove
+                            let dir = (pieceColor == .white) ? 1 : -1
+                            if (r2 - r1) * dir <= 0 {
+                                violations.append("Invalid pawn geometry: \(orig) cannot move/attack backward toward \(dest)")
+                            } else if ["advance", "advances", "advancing", "push", "pushes", "pushing", "move", "moves", "moving"].contains(verb), df != 0 {
+                                if !clause.lowercased().contains("captur") && !clause.lowercased().contains("take") {
+                                    violations.append("Invalid pawn geometry: pawn on \(orig) cannot advance along a different file to \(dest)")
+                                }
+                            } else if df > 1 {
+                                violations.append("Invalid pawn geometry: pawn on \(orig) cannot reach or challenge \(dest)")
+                            }
+                        case "bishop":
+                            let isDark1 = (f1 + r1) % 2 == 0
+                            let isDark2 = (f2 + r2) % 2 == 0
+                            if isDark1 != isDark2 {
+                                violations.append("Invalid bishop geometry: bishop on \(orig) cannot reach or control opposite-color square \(dest)")
+                            } else if ["attack", "attacks", "attacking", "control", "controls", "eye", "eyes", "pin", "pins"].contains(verb),
+                                      df != dr
+                            {
+                                violations.append("Invalid bishop geometry: bishop on \(orig) is not on the same diagonal as \(dest)")
+                            }
+                        case "knight":
+                            if ["jump", "jumps", "land", "lands", "attack", "attacks", "attacking", "control", "controls"].contains(verb),
+                               context.level < .reveal,
+                               !((df == 1 && dr == 2) || (df == 2 && dr == 1))
+                            {
+                                violations.append("Invalid knight geometry: knight on \(orig) does not reach \(dest) in one move")
+                            }
+                        default:
+                            break
+                        }
+                    }
+                }
+            }
+        }
+
         return violations
     }
 
@@ -393,6 +476,14 @@ public enum EvaluationConflictGuard {
             if let delta = features.move2DDelta, delta.isDefensiveRetreat {
                 return "Your \(delta.pieceKind) on \(delta.originSquare) is under attack—find a safe square for it."
             }
+            if let plan = features.positionalPlan,
+               let origin = features.recommendedMoveOriginSquare,
+               let dest = features.recommendedMoveDestinationSquare,
+               let brk = plan.friendlyPawnBreaks.first(where: { $0.pawnSquare == origin && $0.breakSquare == dest })
+            {
+                let oppLabel = (context.sideToMove == .white) ? "Black" : "White"
+                return "Your pawn on \(brk.pawnSquare) can help challenge \(oppLabel)'s center."
+            }
             if let cue = features.nudgeFocusCue {
                 let candidate = polishSentence("Focus on \(cue).")
                 if candidate.split(whereSeparator: { $0.isWhitespace }).count <= maxLevel1Words {
@@ -416,6 +507,26 @@ public enum EvaluationConflictGuard {
                 let attackers = delta.movingPieceUnderAttackBy.joined(separator: ", ")
                 sentences.append("Your \(delta.pieceKind) on \(delta.originSquare) is under attack by \(attackers).")
                 sentences.append("Ask yourself: which safe square keeps your \(delta.pieceKind) active without inviting further harassment?")
+                return sentences.joined(separator: " ")
+            }
+            if let plan = features.positionalPlan {
+                let destPattern = features.recommendedMoveDestinationSquare.map {
+                    #"\b"# + NSRegularExpression.escapedPattern(for: $0.lowercased()) + #"\b"#
+                }
+                let centerHasDest = destPattern.map { matchesRegex($0, in: plan.centerControlSummary.lowercased()) } ?? false
+                let planHasDest = destPattern.map { matchesRegex($0, in: plan.strategicPlanLine.lowercased()) } ?? false
+
+                if !centerHasDest {
+                    sentences.append(plan.centerControlSummary)
+                }
+                if let topCard {
+                    sentences.append(topCard.positionalInsight)
+                }
+                if !planHasDest {
+                    sentences.append("\(plan.strategicPlanLine) How can you carry out that plan while keeping your pieces coordinated?")
+                } else {
+                    sentences.append("Ask yourself: how can you prioritize \(cue) while keeping your pieces coordinated and your king safe?")
+                }
                 return sentences.joined(separator: " ")
             }
             if let topCard {
@@ -688,5 +799,126 @@ public enum EvaluationConflictGuard {
         }
 
         return (white, black)
+    }
+
+    /// Returns the exact set of squares grounded for the given hint level.
+    /// Before Level 3, empty destination squares of the recommended move are excluded so the LLM cannot leak them.
+    public static func allowedSquares(for context: GroundedHintContext) -> Set<String> {
+        guard let startPos = Position(fen: context.analysis.fen) else {
+            return []
+        }
+        var allowed = Set(startPos.pieces.map(\.square.notation))
+
+        if let origin = context.features.recommendedMoveOriginSquare {
+            allowed.insert(origin)
+        }
+        if let threat = context.opponentThreat {
+            allowed.insert(threat.fromSquare)
+            allowed.insert(threat.toSquare)
+        }
+        allowed.formUnion(context.features.imbalances.whiteOutposts)
+        allowed.formUnion(context.features.imbalances.blackOutposts)
+        allowed.formUnion(context.features.imbalances.whiteBadBishops)
+        allowed.formUnion(context.features.imbalances.blackBadBishops)
+
+        if let plan = context.features.positionalPlan {
+            for brk in plan.friendlyPawnBreaks {
+                allowed.insert(brk.pawnSquare)
+                allowed.formUnion(brk.targetEnemyPawns)
+            }
+        }
+
+        if context.level == .reveal {
+            if let dest = context.features.recommendedMoveDestinationSquare {
+                allowed.insert(dest)
+            }
+            allowed.formUnion(context.features.recommendedMoveControlledCentralSquares)
+            var extraTextToScan = context.plainEnglishPV
+            if let alt = context.alternativeComparison {
+                extraTextToScan.append(alt.summary)
+                extraTextToScan.append(alt.alternativeSAN)
+                if let reply = alt.opponentReplySAN {
+                    extraTextToScan.append(reply)
+                }
+            }
+            if let sqRegex = try? NSRegularExpression(pattern: #"\b([a-h][1-8])\b"#, options: [.caseInsensitive]) {
+                for line in extraTextToScan {
+                    let range = NSRange(line.startIndex..., in: line)
+                    for match in sqRegex.matches(in: line, range: range) {
+                        if let sqRange = Range(match.range(at: 1), in: line) {
+                            allowed.insert(line[sqRange].lowercased())
+                        }
+                    }
+                }
+            }
+            var pvBoard = Board(position: startPos)
+            for uci in context.analysis.principalVariationUCI.prefix(6) {
+                guard let parsed = EngineLANParser.parse(move: uci, for: pvBoard.position.sideToMove, in: pvBoard.position),
+                      let executed = pvBoard.move(pieceAt: parsed.start, to: parsed.end)
+                else {
+                    break
+                }
+                if case .promotion = pvBoard.state, let promoted = parsed.promotedPiece {
+                    _ = pvBoard.completePromotion(of: executed, to: promoted.kind)
+                }
+                allowed.insert(parsed.start.notation)
+                allowed.insert(parsed.end.notation)
+            }
+        } else if let dest = context.features.recommendedMoveDestinationSquare,
+                  dest != context.features.recommendedMoveOriginSquare,
+                  startPos.piece(at: Square(dest)) == nil
+        {
+            allowed.remove(dest)
+        }
+
+        return allowed
+    }
+
+    /// Scores a candidate LLM hint for Best-of-N selection (negative if any guard/retryable issue exists).
+    public static func scoreCandidate(_ explanation: String, context: GroundedHintContext) -> Int {
+        let trimmed = explanation.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return -500 }
+
+        let issues = detectRetryableIssues(explanation: trimmed, context: context)
+        if !issues.isEmpty {
+            return -100 * issues.count
+        }
+
+        let lower = trimmed.lowercased()
+        var score = 20 // Base score for passing all guard checks
+
+        if let origin = context.features.recommendedMoveOriginSquare,
+           matchesRegex(#"\b"# + NSRegularExpression.escapedPattern(for: origin) + #"\b"#, in: lower)
+        {
+            score += 25
+        } else if let kind = context.features.recommendedMovePieceKind, lower.contains(kind) {
+            score += 15
+        }
+
+        if let plan = context.features.positionalPlan {
+            let hits = plan.planKeywords.filter { !$0.isEmpty && lower.contains($0.lowercased()) }.count
+            score += min(hits * 10, 30)
+        }
+
+        let words = trimmed.split(whereSeparator: { $0.isWhitespace }).count
+        let sentences = splitSentences(trimmed).count
+        switch context.level {
+        case .nudge:
+            if sentences == 1 && (8...15).contains(words) {
+                score += 25
+            }
+        case .idea:
+            if (2...3).contains(sentences) && trimmed.hasSuffix("?") {
+                score += 25
+            } else if trimmed.contains("?") {
+                score += 15
+            }
+        case .reveal:
+            if sentences >= 2 && containsMoveLeak(text: trimmed, bestMoveSAN: context.analysis.bestMoveSAN) {
+                score += 25
+            }
+        }
+
+        return score
     }
 }

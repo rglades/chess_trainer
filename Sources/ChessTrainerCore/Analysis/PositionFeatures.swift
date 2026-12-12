@@ -227,6 +227,64 @@ public struct Move2DDelta: Sendable, Equatable {
     }
 }
 
+/// Candidate pawn break that challenges opposing pawns.
+public struct PawnBreakCandidate: Sendable, Equatable {
+    public let pawnSquare: String
+    public let breakSquare: String
+    public let targetEnemyPawns: [String]
+    public let isPlayableNow: Bool
+    public let summary: String
+
+    public init(
+        pawnSquare: String,
+        breakSquare: String,
+        targetEnemyPawns: [String],
+        isPlayableNow: Bool,
+        summary: String
+    ) {
+        self.pawnSquare = pawnSquare
+        self.breakSquare = breakSquare
+        self.targetEnemyPawns = targetEnemyPawns
+        self.isPlayableNow = isPlayableNow
+        self.summary = summary
+    }
+}
+
+public enum DecisionSharpness: String, Sendable, Equatable {
+    case forcingOnlyMove
+    case clearBestPlan
+    case flexiblePlans
+}
+
+/// Deterministic strategic plan summary derived from 2D structure, pawn breaks, and Stockfish MultiPV.
+public struct PositionalPlan: Sendable, Equatable {
+    public let sharpness: DecisionSharpness
+    public let friendlyPawnBreaks: [PawnBreakCandidate]
+    public let enemyPawnBreaks: [PawnBreakCandidate]
+    public let centerControlSummary: String
+    public let comparisonSummary: String
+    public let strategicPlanLine: String
+    public let planKeywords: [String]
+
+    public init(
+        sharpness: DecisionSharpness,
+        friendlyPawnBreaks: [PawnBreakCandidate] = [],
+        enemyPawnBreaks: [PawnBreakCandidate] = [],
+        centerControlSummary: String,
+        comparisonSummary: String,
+        strategicPlanLine: String,
+        planKeywords: [String] = []
+    ) {
+        self.sharpness = sharpness
+        self.friendlyPawnBreaks = friendlyPawnBreaks
+        self.enemyPawnBreaks = enemyPawnBreaks
+        self.centerControlSummary = centerControlSummary
+        self.comparisonSummary = comparisonSummary
+        self.strategicPlanLine = strategicPlanLine
+        self.planKeywords = planKeywords
+    }
+}
+
 /// Grounded, deterministic summary of chess features extracted from a position and engine move.
 public struct PositionFeatures: Sendable, Equatable {
     public let sideToMove: String
@@ -260,6 +318,7 @@ public struct PositionFeatures: Sendable, Equatable {
     public let matchedPlaybookCardIDs: [String]
     public let recommendedMoveCardIDs: [String]
     public let move2DDelta: Move2DDelta?
+    public let positionalPlan: PositionalPlan?
 
     public init(
         sideToMove: String,
@@ -292,7 +351,8 @@ public struct PositionFeatures: Sendable, Equatable {
         imbalances: StrategicImbalances = StrategicImbalances(),
         matchedPlaybookCardIDs: [String] = [],
         recommendedMoveCardIDs: [String] = [],
-        move2DDelta: Move2DDelta? = nil
+        move2DDelta: Move2DDelta? = nil,
+        positionalPlan: PositionalPlan? = nil
     ) {
         self.sideToMove = sideToMove
         self.materialBalanceWhite = materialBalanceWhite
@@ -325,6 +385,7 @@ public struct PositionFeatures: Sendable, Equatable {
         self.matchedPlaybookCardIDs = matchedPlaybookCardIDs
         self.recommendedMoveCardIDs = recommendedMoveCardIDs
         self.move2DDelta = move2DDelta
+        self.positionalPlan = positionalPlan
     }
 
     /// Renders a crisp, deterministic plain-text fact sheet for the LLM prompt.

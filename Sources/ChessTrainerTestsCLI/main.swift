@@ -87,6 +87,14 @@ private func logLine(_ text: String) {
 struct TestRunner {
     static func main() async {
         signal(SIGPIPE, SIG_IGN)
+        if CommandLine.arguments.contains("--benchmark") {
+            let code = await HintBenchmark.run(quick: false)
+            exit(code)
+        }
+        if CommandLine.arguments.contains("--benchmark-quick") {
+            let code = await HintBenchmark.run(quick: true)
+            exit(code)
+        }
         var passed = 0
         var failed = 0
 
@@ -550,6 +558,31 @@ struct TestRunner {
             )
             try expect(ideaPrompt.contains("Strategic Coaching Principles"), "Expected Coaching Principles in prompt")
             try expect(ideaPrompt.contains("Establishing a Knight Outpost"), "Expected outpost card in prompt")
+        }
+
+        // 9. Plan Detection & Square Allowlist Guard
+        await run("PlanDetectionAndAllowlistGuard") {
+            let alekhineFEN = "rnbq1rk1/ppp1ppbp/3p1np1/8/3PP3/3B1N2/PPPBQPPP/RN2K2R b KQ - 0 7"
+            let alekhinePos = Position(fen: alekhineFEN)!
+            let features = FeatureExtractor.extract(position: alekhinePos, recommendedMoveSAN: "c5")
+            try expect(features.positionalPlan?.friendlyPawnBreaks.contains(where: { $0.pawnSquare == "c7" && $0.targetEnemyPawns.contains("d4") }) == true, "Expected c7->d4 pawn break")
+
+            let analysis = EngineAnalysis(
+                fen: alekhineFEN,
+                bestMoveUCI: "c7c5",
+                bestMoveSAN: "c5",
+                evaluation: .centipawns(15),
+                principalVariationUCI: ["c7c5"],
+                principalVariationSAN: ["c5"],
+                depth: 12
+            )
+            let l1Ctx = GroundedHintContext(analysis: analysis, features: features, sideToMove: .black, level: .nudge)
+            let badOutput = EvaluationConflictGuard.validate(
+                explanation: "Your pawn on c7 needs to advance toward e6 to reinforce control of the center.",
+                context: l1Ctx
+            )
+            try expectEqual(badOutput.wasOverriddenByGuard, true)
+            try expect(badOutput.text.contains("c7"), "Expected safe c7 fallback")
         }
 
         logLine("\nSummary: \(passed) passed, \(failed) failed")

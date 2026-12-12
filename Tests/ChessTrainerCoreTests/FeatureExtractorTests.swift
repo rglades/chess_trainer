@@ -129,4 +129,18 @@ final class FeatureExtractorTests: XCTestCase {
         XCTAssertEqual(bc1Feat.move2DDelta?.isDefensiveRetreat, true)
         XCTAssertEqual(bc1Feat.move2DDelta?.movingPieceUnderAttackBy, ["Black pawn on g5"])
     }
+
+    func testPawnBreakAndPositionalPlanDetection() {
+        let alekhineFEN = "rnbq1rk1/ppp1ppbp/3p1np1/8/3PP3/3B1N2/PPPBQPPP/RN2K2R b KQ - 0 7"
+        let pos = Position(fen: alekhineFEN)!
+        let features = FeatureExtractor.extract(position: pos, recommendedMoveSAN: "c5")
+
+        guard let plan = features.positionalPlan else {
+            return XCTFail("Expected non-nil positionalPlan")
+        }
+        XCTAssertTrue(plan.friendlyPawnBreaks.contains(where: { $0.pawnSquare == "c7" && $0.targetEnemyPawns.contains("d4") }))
+        XCTAssertTrue(plan.centerControlSummary.contains("d4"))
+        XCTAssertTrue(plan.strategicPlanLine.contains("c7"))
+        XCTAssertFalse(plan.strategicPlanLine.contains("c5"), "strategicPlanLine must not leak destination square c5")
+    }
 }

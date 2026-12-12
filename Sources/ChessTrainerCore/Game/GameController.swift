@@ -539,11 +539,12 @@ public final class GameController {
                 plainEnglishPV = cachedPlainEnglishPV
                 alternativeComparison = cachedAlternativeComparison
             } else {
-                analysis = try await engine.analyze(fen: fen, depth: 14, moveTimeMs: 800)
+                analysis = try await engine.analyzeMultiPV(fen: fen, depth: 14, moveTimeMs: 800, multiPV: 3)
                 features = FeatureExtractor.extract(
                     position: board.position,
                     recommendedMoveSAN: analysis.bestMoveSAN,
-                    opening: currentOpening
+                    opening: currentOpening,
+                    candidateLines: analysis.candidateLines
                 )
                 opponentThreat = await probeOpponentThreat(for: board.position, baselineEval: analysis.evaluation)
                 plainEnglishPV = FeatureExtractor.describePrincipalVariation(
@@ -610,11 +611,12 @@ public final class GameController {
                 opponentThreat = cachedOpponentThreat
                 plainEnglishPV = cachedPlainEnglishPV
             } else {
-                analysis = try await engine.analyze(fen: fen, depth: 12, moveTimeMs: 600)
+                analysis = try await engine.analyzeMultiPV(fen: fen, depth: 12, moveTimeMs: 600, multiPV: 3)
                 features = FeatureExtractor.extract(
                     position: pos,
                     recommendedMoveSAN: analysis.bestMoveSAN,
-                    opening: opening
+                    opening: opening,
+                    candidateLines: analysis.candidateLines
                 )
                 opponentThreat = await probeOpponentThreat(for: pos, baselineEval: analysis.evaluation)
                 plainEnglishPV = FeatureExtractor.describePrincipalVariation(
