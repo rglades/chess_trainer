@@ -465,6 +465,70 @@ public enum EvaluationConflictGuard {
                     }
                 }
             }
+
+            // Friendly-vs-enemy verb polarity check:
+            // Side to move cannot "attack/target/threaten/capture" its own pieces,
+            // and does not "defend/protect/guard" the opponent's pieces.
+            let enemyColorWord = (context.sideToMove == .white) ? "black" : "white"
+            let attackPolarityPattern = #"\b(attack|attacks|attacking|target|targets|targeting|threaten|threatens|threatening|capture|captures|capturing)\s+(?:the\s+|your\s+|white'?s\s+|black'?s\s+)?(?:(?:pawn|knight|bishop|rook|queen|king)\s+on\s+([a-h][1-8])\b|([a-h][1-8])\s+(?:pawn|knight|bishop|rook|queen|king)\b|([a-h][1-8])\b(?!\s+square))"#
+            let defendPolarityPattern = #"\b(defend|defends|defending|protect|protects|protecting|guard|guards|guarding)\s+(?:the\s+|your\s+|white'?s\s+|black'?s\s+|opponent'?s\s+)?(?:(?:pawn|knight|bishop|rook|queen|king)\s+on\s+([a-h][1-8])\b|([a-h][1-8])\s+(?:pawn|knight|bishop|rook|queen|king)\b)"#
+
+            if let attackRegex = try? NSRegularExpression(pattern: attackPolarityPattern, options: [.caseInsensitive]),
+               let defendRegex = try? NSRegularExpression(pattern: defendPolarityPattern, options: [.caseInsensitive])
+            {
+                for clause in clauses {
+                    let lowerClause = clause.lowercased()
+                    guard !lowerClause.contains("attacked by"),
+                          !lowerClause.contains("attack by"),
+                          !lowerClause.contains("threatened by"),
+                          !lowerClause.contains("pressure from")
+                    else { continue }
+
+                    let clauseRange = NSRange(clause.startIndex..., in: clause)
+
+                    for match in attackRegex.matches(in: clause, range: clauseRange) {
+                        guard let verbRange = Range(match.range(at: 1), in: clause) else { continue }
+                        let prefixBeforeVerb = clause[..<verbRange.lowerBound].lowercased()
+                        if prefixBeforeVerb.contains(enemyColorWord)
+                            || prefixBeforeVerb.contains("opponent")
+                            || prefixBeforeVerb.contains("enemy")
+                        {
+                            continue
+                        }
+                        let sqRange = Range(match.range(at: 2), in: clause)
+                            ?? Range(match.range(at: 3), in: clause)
+                            ?? Range(match.range(at: 4), in: clause)
+                        guard let sqRange else { continue }
+                        let targetSq = clause[sqRange].lowercased()
+                        if targetSq == features.recommendedMoveOriginSquare { continue }
+                        if let piece = startPos.piece(at: Square(targetSq)),
+                           piece.color == context.sideToMove
+                        {
+                            violations.append("Friendly-fire claim: \(features.sideToMove) cannot attack its own \(piece.kind) on \(targetSq)")
+                        }
+                    }
+
+                    for match in defendRegex.matches(in: clause, range: clauseRange) {
+                        guard let verbRange = Range(match.range(at: 1), in: clause) else { continue }
+                        let prefixBeforeVerb = clause[..<verbRange.lowerBound].lowercased()
+                        if prefixBeforeVerb.contains(enemyColorWord)
+                            || prefixBeforeVerb.contains("opponent")
+                            || prefixBeforeVerb.contains("enemy")
+                        {
+                            continue
+                        }
+                        let sqRange = Range(match.range(at: 2), in: clause)
+                            ?? Range(match.range(at: 3), in: clause)
+                        guard let sqRange else { continue }
+                        let targetSq = clause[sqRange].lowercased()
+                        if let piece = startPos.piece(at: Square(targetSq)),
+                           piece.color != context.sideToMove
+                        {
+                            violations.append("Wrong-color defense claim: \(features.sideToMove) does not defend the opponent's \(piece.kind) on \(targetSq)")
+                        }
+                    }
+                }
+            }
         }
 
         return violations

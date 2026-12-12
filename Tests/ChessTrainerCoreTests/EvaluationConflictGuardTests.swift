@@ -387,4 +387,38 @@ final class EvaluationConflictGuardTests: XCTestCase {
         XCTAssertTrue(revealFallback.contains("Nb5"))
         XCTAssertFalse(revealFallback.contains("Expected follow-up:"))
     }
+
+    func testRejectsFriendlyFireAttackAndWrongColorDefenseClaims() {
+        // User's Sicilian Rossolimo screenshot: White to move, Nh4 defends own g2 pawn (does NOT attack g2).
+        let fen = "1rb1kb1r/p1q1nppp/2pp4/2p1p3/2P1P3/2NP1N2/PP3PPP/R1BQ1RK1 w k - 2 10"
+        let pos = Position(fen: fen)!
+        let features = FeatureExtractor.extract(position: pos, recommendedMoveSAN: "Nh4")
+        let analysis = EngineAnalysis(
+            fen: fen,
+            bestMoveUCI: "f3h4",
+            bestMoveSAN: "Nh4",
+            evaluation: .centipawns(-6),
+            principalVariationUCI: ["f3h4", "e7g6"],
+            principalVariationSAN: ["Nh4", "Ng6"],
+            depth: 12
+        )
+        let revealCtx = GroundedHintContext(analysis: analysis, features: features, sideToMove: .white, level: .reveal)
+
+        let friendlyFire = "Play Nh4, moving your knight from f3 to h4. Nh4 attacks the pawn on g2."
+        let violations = EvaluationConflictGuard.auditFactualAccuracy(explanation: friendlyFire, context: revealCtx)
+        XCTAssertTrue(violations.contains(where: { $0.contains("Friendly-fire claim") && $0.contains("g2") }))
+
+        let validated = EvaluationConflictGuard.validate(explanation: friendlyFire, context: revealCtx)
+        XCTAssertTrue(validated.wasOverriddenByGuard)
+        XCTAssertFalse(validated.text.lowercased().contains("attacks the pawn on g2"))
+
+        // Correct phrasing ("defends the pawn on g2") must pass.
+        let accurate = "Play Nh4, moving your knight from f3 to h4. Nh4 defends the pawn on g2."
+        XCTAssertTrue(EvaluationConflictGuard.auditFactualAccuracy(explanation: accurate, context: revealCtx).isEmpty)
+
+        // Defending an enemy piece ("defends the pawn on e5") must fail.
+        let wrongDefense = "Play Nh4, moving your knight from f3 to h4. Nh4 defends the pawn on e5."
+        let defViolations = EvaluationConflictGuard.auditFactualAccuracy(explanation: wrongDefense, context: revealCtx)
+        XCTAssertTrue(defViolations.contains(where: { $0.contains("Wrong-color defense claim") && $0.contains("e5") }))
+    }
 }
