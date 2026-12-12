@@ -1,50 +1,31 @@
 import Foundation
 import FoundationModels
 
-@Generable(description: "A single concise Level 1 chess coaching hint.")
-struct OnDeviceNudgeHint {
-    @Guide(description: "One short sentence of 8 to 15 words naming the specific piece and its current square (such as 'your knight on b1' or 'your rook on f1') without revealing the destination square or exact move.")
-    var hint: String
-
-    var assembledText: String {
-        hint.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-}
-
-@Generable(description: "A Level 2 positional chess hint with a diagnosis and a critical-thinking question.")
+@Generable(description: "Concise classical chess principle and Socratic teaching question building on a verified board sentence.")
 struct OnDeviceIdeaHint {
-    @Guide(description: "One or two direct sentences diagnosing the positional play using concrete piece and square notation, building on Level 1 without revealing the exact move or destination square.")
-    var positionalDiagnosis: String
+    @Guide(description: "One short sentence of 10 to 18 words teaching the core classical strategic principle without inventing any board squares.")
+    var guidingPrinciple: String
 
-    @Guide(description: "One direct critical-thinking question ending with '?' asking how that piece can improve the position without naming the destination square.")
-    var criticalThinkingQuestion: String
+    @Guide(description: "One pointed critical-thinking question of 10 to 18 words ending with '?' asking how the focus piece can solve the problem, without naming the destination square or exact move.")
+    var teachingQuestion: String
 
     var assembledText: String {
-        let diagnosis = OnDeviceHintFormatting.ensureSentence(positionalDiagnosis, defaultEnding: ".")
-        let question = OnDeviceHintFormatting.ensureSentence(criticalThinkingQuestion, defaultEnding: "?")
-        return [diagnosis, question].filter { !$0.isEmpty }.joined(separator: " ")
+        var principle = OnDeviceHintFormatting.ensureSentence(guidingPrinciple, defaultEnding: ".")
+        if principle.hasSuffix("?") {
+            principle = String(principle.dropLast()) + "."
+        }
+        let question = OnDeviceHintFormatting.ensureSentence(teachingQuestion, defaultEnding: "?")
+        return [principle, question].filter { !$0.isEmpty }.joined(separator: " ")
     }
 }
 
-@Generable(description: "A Level 3 chess hint revealing the best move and explaining why it is best.")
+@Generable(description: "Concise explanation of why the revealed chess move works strategically and tactically.")
 struct OnDeviceRevealHint {
-    @Guide(description: "One clear opening sentence explicitly naming the best move in SAN notation and stating which piece moves from its origin square to its destination square.")
-    var bestMoveReveal: String
-
-    @Guide(description: "One or two concrete sentences explaining why this move is best using exact square notation and only verified facts from the prompt.")
-    var positionalReasoning: String
-
-    @Guide(description: "One concise sentence describing the follow-up plan or continuation.")
-    var followUpPlan: String
+    @Guide(description: "One or two crisp sentences of 18 to 35 words explaining why this move works using only verified facts from the brief, without listing future follow-up moves.")
+    var whyItWorks: String
 
     var assembledText: String {
-        [
-            OnDeviceHintFormatting.ensureSentence(bestMoveReveal, defaultEnding: "."),
-            OnDeviceHintFormatting.ensureSentence(positionalReasoning, defaultEnding: "."),
-            OnDeviceHintFormatting.ensureSentence(followUpPlan, defaultEnding: ".")
-        ]
-        .filter { !$0.isEmpty }
-        .joined(separator: " ")
+        OnDeviceHintFormatting.ensureSentence(whyItWorks, defaultEnding: ".")
     }
 }
 
@@ -181,16 +162,13 @@ public final class FoundationModelsHintService: HintExplaining, @unchecked Senda
 
     private func maxResponseTokens(for level: HintLevel) -> Int {
         switch level {
-        case .nudge: 60
-        case .idea: 150
-        case .reveal: 230
+        case .idea: 95
+        case .reveal: 120
         }
     }
 
     private func correctionPromptText(for context: GroundedHintContext, issues: [String]) -> String {
         let extraReminder: String = switch context.level {
-        case .nudge:
-            " Reply with ONLY ONE short sentence (8 to 15 words) naming the piece on its current square, without revealing \(context.analysis.bestMoveSAN)."
         case .idea:
             " Keep concrete piece and square notation, include a guiding question, and do NOT reveal \(context.analysis.bestMoveSAN)."
         case .reveal:
@@ -228,9 +206,9 @@ public final class FoundationModelsHintService: HintExplaining, @unchecked Senda
                 tools: [],
                 instructions: instructions
             )
-            let candidate: String
+            let rawCandidate: String
             if structured {
-                candidate = try await respondStructured(
+                rawCandidate = try await respondStructured(
                     session: session,
                     model: model,
                     prompt: prompt,
@@ -243,18 +221,14 @@ public final class FoundationModelsHintService: HintExplaining, @unchecked Senda
                     temperature: temp,
                     maximumResponseTokens: maxResponseTokens(for: context.level)
                 )
-                candidate = try await session.respond(to: prompt, options: options).content
+                rawCandidate = try await session.respond(to: prompt, options: options).content
             }
 
+            let candidate = assembleHybridHint(llmPart: rawCandidate, context: context)
             let score = EvaluationConflictGuard.scoreCandidate(candidate, context: context)
             if score > bestScore {
                 bestScore = score
                 bestText = candidate
-            }
-
-            // For Level 1, a crisp, guard-clean first draft can return immediately without a second pass.
-            if context.level == .nudge, score >= 70 {
-                return candidate
             }
         }
 
@@ -267,9 +241,9 @@ public final class FoundationModelsHintService: HintExplaining, @unchecked Senda
                 tools: [],
                 instructions: instructions
             )
-            let repaired: String
+            let rawRepaired: String
             if structured {
-                repaired = try await respondStructured(
+                rawRepaired = try await respondStructured(
                     session: session,
                     model: model,
                     prompt: correctionPrompt,
@@ -282,14 +256,35 @@ public final class FoundationModelsHintService: HintExplaining, @unchecked Senda
                     temperature: 0.2,
                     maximumResponseTokens: maxResponseTokens(for: context.level)
                 )
-                repaired = try await session.respond(to: correctionPrompt, options: options).content
+                rawRepaired = try await session.respond(to: correctionPrompt, options: options).content
             }
+            let repaired = assembleHybridHint(llmPart: rawRepaired, context: context)
             if EvaluationConflictGuard.scoreCandidate(repaired, context: context) > bestScore {
                 bestText = repaired
             }
         }
 
         return bestText
+    }
+
+    private func assembleHybridHint(llmPart: String, context: GroundedHintContext) -> String {
+        let trimmedLLM = llmPart.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch context.level {
+        case .idea:
+            let lead = HintPromptBuilder.verifiedLevel2BoardLead(for: context)
+            if trimmedLLM.isEmpty { return lead }
+            if trimmedLLM.lowercased().hasPrefix(lead.lowercased()) {
+                return trimmedLLM
+            }
+            return "\(lead) \(trimmedLLM)"
+        case .reveal:
+            let lead = HintPromptBuilder.verifiedLevel3MoveLead(for: context)
+            if trimmedLLM.isEmpty { return lead }
+            if trimmedLLM.lowercased().hasPrefix("play \(context.analysis.bestMoveSAN.lowercased())") {
+                return trimmedLLM
+            }
+            return "\(lead) \(trimmedLLM)"
+        }
     }
 
     private func fallbackPlainOrDeterministic(
@@ -345,17 +340,9 @@ public final class FoundationModelsHintService: HintExplaining, @unchecked Senda
             }
 
             if supportsReasoning {
-                let reasoning: ContextOptions.ReasoningLevel = (level == .nudge) ? .light : .moderate
-                let contextOptions = ContextOptions(includeSchemaInPrompt: true, reasoningLevel: reasoning)
+                let contextOptions = ContextOptions(includeSchemaInPrompt: true, reasoningLevel: .moderate)
 
                 switch level {
-                case .nudge:
-                    return try await session.respond(
-                        to: prompt,
-                        generating: OnDeviceNudgeHint.self,
-                        options: options,
-                        contextOptions: contextOptions
-                    ).content.assembledText
                 case .idea:
                     return try await session.respond(
                         to: prompt,
@@ -375,12 +362,6 @@ public final class FoundationModelsHintService: HintExplaining, @unchecked Senda
         }
 
         switch level {
-        case .nudge:
-            return try await session.respond(
-                to: prompt,
-                generating: OnDeviceNudgeHint.self,
-                options: options
-            ).content.assembledText
         case .idea:
             return try await session.respond(
                 to: prompt,

@@ -2,21 +2,24 @@ import ChessKit
 import Foundation
 
 /// Graduated hint progression:
-/// 1. Nudge: points to an area or theme without giving away the move.
-/// 2. Idea: names the tactical or strategic idea without revealing the exact move.
-/// 3. Reveal: reveals the engine's best move and explains why it works.
+/// 1. Idea (Positional): names the tactical or strategic idea without revealing the exact move.
+/// 2. Reveal: reveals the engine's best move and explains why it works.
 public enum HintLevel: Int, Sendable, CaseIterable, Comparable, Codable {
-    case nudge = 1
-    case idea = 2
-    case reveal = 3
+    case idea = 1
+    case reveal = 2
 
     public static func < (lhs: HintLevel, rhs: HintLevel) -> Bool {
         lhs.rawValue < rhs.rawValue
     }
 
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(Int.self)
+        self = raw >= 2 ? .reveal : .idea
+    }
+
     public var title: String {
         switch self {
-        case .nudge: "Hint"
         case .idea: "Positional"
         case .reveal: "Reveal"
         }
@@ -24,15 +27,13 @@ public enum HintLevel: Int, Sendable, CaseIterable, Comparable, Codable {
 
     public var buttonTitle: String {
         switch self {
-        case .nudge: "Level 1: Hint"
-        case .idea: "Level 2: Positional"
-        case .reveal: "Level 3: Reveal"
+        case .idea: "Level 1: Positional"
+        case .reveal: "Level 2: Reveal"
         }
     }
 
     public var next: HintLevel? {
         switch self {
-        case .nudge: .idea
         case .idea: .reveal
         case .reveal: nil
         }

@@ -18,17 +18,17 @@ final class HintPromptBuilderTests: XCTestCase {
             depth: 14
         )
 
-        let nudgePrompt = HintPromptBuilder.buildPrompt(
-            for: GroundedHintContext(analysis: analysis, features: features, sideToMove: .black, level: .nudge)
+        let ideaPrompt = HintPromptBuilder.buildPrompt(
+            for: GroundedHintContext(analysis: analysis, features: features, sideToMove: .black, level: .idea)
         )
-        XCTAssertTrue(nudgePrompt.contains("C50 Italian Game"))
-        XCTAssertTrue(nudgePrompt.contains("Avoid revealing the move Bc5"))
-        XCTAssertTrue(nudgePrompt.contains("Expected continuation (SAN): Bc5 c3"))
+        XCTAssertTrue(ideaPrompt.contains("C50 Italian Game"))
+        XCTAssertTrue(ideaPrompt.contains("Avoid revealing the exact move Bc5"))
+        XCTAssertTrue(ideaPrompt.contains("Expected continuation (SAN): Bc5 c3"))
 
         let revealPrompt = HintPromptBuilder.buildPrompt(
             for: GroundedHintContext(analysis: analysis, features: features, sideToMove: .black, level: .reveal)
         )
-        XCTAssertTrue(revealPrompt.contains("Level 3: Reveal"))
+        XCTAssertTrue(revealPrompt.contains("Level 2: Reveal"))
         XCTAssertTrue(revealPrompt.contains("Clearly reveal Bc5 as the best move"))
     }
 
@@ -47,26 +47,21 @@ final class HintPromptBuilderTests: XCTestCase {
             depth: 14
         )
 
-        let nudgeCtx = GroundedHintContext(analysis: analysis, features: features, sideToMove: .black, level: .nudge)
-        let fullNudge = HintPromptBuilder.buildPrompt(for: nudgeCtx)
-        let compactNudge = HintPromptBuilder.buildCompactOnDevicePrompt(for: nudgeCtx)
-        XCTAssertLessThan(compactNudge.count, fullNudge.count)
-        XCTAssertTrue(compactNudge.contains("bishop on f8"))
-        XCTAssertFalse(compactNudge.contains("Bc5"))
-
         let ideaCtx = GroundedHintContext(analysis: analysis, features: features, sideToMove: .black, level: .idea)
+        let fullIdea = HintPromptBuilder.buildPrompt(for: ideaCtx)
         let compactIdea = HintPromptBuilder.buildCompactOnDevicePrompt(for: ideaCtx)
+        XCTAssertLessThan(compactIdea.count, fullIdea.count)
         XCTAssertTrue(compactIdea.contains("Piece to focus on: Black's bishop on f8"))
-        XCTAssertTrue(compactIdea.contains("Overarching theme ("))
+        XCTAssertTrue(compactIdea.contains("Classical teaching card ("))
         XCTAssertTrue(compactIdea.contains("How to think about the move:"))
-        XCTAssertFalse(compactIdea.contains("Target enemy pieces/squares"))
+        XCTAssertFalse(compactIdea.contains("Active squares (ONLY mention squares from this list): a1"))
         XCTAssertFalse(compactIdea.contains("Bc5"))
         XCTAssertFalse(compactIdea.contains("Do NOT reveal"))
 
         let revealCtx = GroundedHintContext(analysis: analysis, features: features, sideToMove: .black, level: .reveal)
         let compactReveal = HintPromptBuilder.buildCompactOnDevicePrompt(for: revealCtx)
         XCTAssertTrue(compactReveal.contains("Best move to reveal: Bc5"))
-        XCTAssertTrue(compactReveal.contains("Expected continuation: Bc5 c3"))
+        XCTAssertFalse(compactReveal.contains("Expected continuation:"))
     }
 
     func testExternalAICoachPrompt() {

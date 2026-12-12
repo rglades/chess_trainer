@@ -7,7 +7,6 @@ public struct CoachingPreferences: Codable, Sendable, Equatable {
     public var hintsEnabled: Bool
     public var level1Enabled: Bool
     public var level2Enabled: Bool
-    public var level3Enabled: Bool
     public var showBoardOverlays: Bool
     public var zenMode: Bool
 
@@ -15,14 +14,12 @@ public struct CoachingPreferences: Codable, Sendable, Equatable {
         hintsEnabled: Bool = true,
         level1Enabled: Bool = true,
         level2Enabled: Bool = true,
-        level3Enabled: Bool = true,
         showBoardOverlays: Bool = true,
         zenMode: Bool = false
     ) {
         self.hintsEnabled = hintsEnabled
         self.level1Enabled = level1Enabled
         self.level2Enabled = level2Enabled
-        self.level3Enabled = level3Enabled
         self.showBoardOverlays = showBoardOverlays
         self.zenMode = zenMode
     }
@@ -34,28 +31,39 @@ public struct CoachingPreferences: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.hintsEnabled = try container.decodeIfPresent(Bool.self, forKey: .hintsEnabled) ?? true
-        self.level1Enabled = try container.decodeIfPresent(Bool.self, forKey: .level1Enabled) ?? true
-        self.level2Enabled = try container.decodeIfPresent(Bool.self, forKey: .level2Enabled) ?? true
-        self.level3Enabled = try container.decodeIfPresent(Bool.self, forKey: .level3Enabled) ?? true
+        if let legacyL3 = try container.decodeIfPresent(Bool.self, forKey: .level3Enabled) {
+            self.level1Enabled = try container.decodeIfPresent(Bool.self, forKey: .level2Enabled) ?? true
+            self.level2Enabled = legacyL3
+        } else {
+            self.level1Enabled = try container.decodeIfPresent(Bool.self, forKey: .level1Enabled) ?? true
+            self.level2Enabled = try container.decodeIfPresent(Bool.self, forKey: .level2Enabled) ?? true
+        }
         self.showBoardOverlays = try container.decodeIfPresent(Bool.self, forKey: .showBoardOverlays) ?? true
         self.zenMode = try container.decodeIfPresent(Bool.self, forKey: .zenMode) ?? false
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(hintsEnabled, forKey: .hintsEnabled)
+        try container.encode(level1Enabled, forKey: .level1Enabled)
+        try container.encode(level2Enabled, forKey: .level2Enabled)
+        try container.encode(showBoardOverlays, forKey: .showBoardOverlays)
+        try container.encode(zenMode, forKey: .zenMode)
     }
 
     public var enabledHintLevels: [HintLevel] {
         guard hintsEnabled, !zenMode else { return [] }
         var levels: [HintLevel] = []
-        if level1Enabled { levels.append(.nudge) }
-        if level2Enabled { levels.append(.idea) }
-        if level3Enabled { levels.append(.reveal) }
+        if level1Enabled { levels.append(.idea) }
+        if level2Enabled { levels.append(.reveal) }
         return levels
     }
 
     public func isLevelEnabled(_ level: HintLevel) -> Bool {
         guard hintsEnabled, !zenMode else { return false }
         switch level {
-        case .nudge: return level1Enabled
-        case .idea: return level2Enabled
-        case .reveal: return level3Enabled
+        case .idea: return level1Enabled
+        case .reveal: return level2Enabled
         }
     }
 

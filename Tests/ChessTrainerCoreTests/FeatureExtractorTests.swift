@@ -97,18 +97,15 @@ final class FeatureExtractorTests: XCTestCase {
         XCTAssertTrue(pvSteps[0].contains("White plays Nf4"))
         XCTAssertTrue(pvSteps[1].contains("captures knight on f4"))
 
-        // Level 1 & Level 2 must NOT have arrows or destination square highlights.
-        let l1Overlay = FeatureExtractor.buildBoardOverlay(for: .nudge, features: features, opponentThreat: nil, pvUCI: ["e2f4", "g6f4"])
+        // Level 1 (Positional) must NOT have arrows or destination square highlights.
+        let l1Overlay = FeatureExtractor.buildBoardOverlay(for: .idea, features: features, opponentThreat: nil, pvUCI: ["e2f4", "g6f4"])
         XCTAssertTrue(l1Overlay.arrows.isEmpty)
         XCTAssertEqual(l1Overlay.highlights.first?.square, "e2")
+        XCTAssertFalse(l1Overlay.highlights.contains { $0.square == "f4" })
+        XCTAssertTrue(l1Overlay.highlights.contains { $0.square == "g6" && $0.role == .imbalanceTarget })
 
-        let l2Overlay = FeatureExtractor.buildBoardOverlay(for: .idea, features: features, opponentThreat: nil, pvUCI: ["e2f4", "g6f4"])
-        XCTAssertTrue(l2Overlay.arrows.isEmpty)
-        XCTAssertFalse(l2Overlay.highlights.contains { $0.square == "f4" })
-        XCTAssertTrue(l2Overlay.highlights.contains { $0.square == "g6" && $0.role == .imbalanceTarget })
-
-        let l3Overlay = FeatureExtractor.buildBoardOverlay(for: .reveal, features: features, opponentThreat: nil, pvUCI: ["e2f4", "g6f4"])
-        XCTAssertEqual(l3Overlay.arrows.first, BoardArrowOverlay(fromSquare: "e2", toSquare: "f4", role: .primaryMove))
+        let l2Overlay = FeatureExtractor.buildBoardOverlay(for: .reveal, features: features, opponentThreat: nil, pvUCI: ["e2f4", "g6f4"])
+        XCTAssertEqual(l2Overlay.arrows.first, BoardArrowOverlay(fromSquare: "e2", toSquare: "f4", role: .primaryMove))
     }
 
     func testAttackedPieceDefensiveRetreatDetection() {
@@ -119,7 +116,7 @@ final class FeatureExtractorTests: XCTestCase {
         XCTAssertEqual(bf4Feat.move2DDelta?.isDefensiveRetreat, true)
         XCTAssertEqual(bf4Feat.move2DDelta?.movingPieceUnderAttackBy, ["Black knight on e4"])
 
-        let bf4Overlay = FeatureExtractor.buildBoardOverlay(for: .nudge, features: bf4Feat, opponentThreat: nil, pvUCI: ["g5f4"])
+        let bf4Overlay = FeatureExtractor.buildBoardOverlay(for: .idea, features: bf4Feat, opponentThreat: nil, pvUCI: ["g5f4"])
         XCTAssertTrue(bf4Overlay.highlights.contains { $0.square == "g5" && $0.role == .threat })
 
         // Screenshot 3: White bishop on f4 attacked by Black pawn on g5 -> Bc1

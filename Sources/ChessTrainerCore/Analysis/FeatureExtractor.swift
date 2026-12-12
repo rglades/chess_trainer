@@ -579,11 +579,6 @@ public enum FeatureExtractor {
         }
 
         switch level {
-        case .nudge:
-            if let origin = features.recommendedMoveOriginSquare {
-                highlights.append(BoardSquareHighlight(square: origin, role: .focusPiece))
-            }
-
         case .idea:
             if let origin = features.recommendedMoveOriginSquare {
                 highlights.append(BoardSquareHighlight(square: origin, role: .focusPiece))
@@ -1453,6 +1448,13 @@ public enum FeatureExtractor {
     }
 
     // MARK: - Attack Maps
+
+    /// Returns the set of square notations attacked or defended by the piece currently on `squareNotation`.
+    public static func squaresAttackedByPiece(at squareNotation: String, in position: Position) -> Set<String> {
+        let sq = Square(squareNotation.lowercased())
+        guard let piece = position.piece(at: sq) else { return [] }
+        return Set(attacksFromSquare(sq, pieceKind: piece.kind, color: piece.color, in: position).map(\.notation))
+    }
 
     private static func computeAttackMap(for color: Piece.Color, in position: Position) -> [Square: [Piece]] {
         var map: [Square: [Piece]] = [:]

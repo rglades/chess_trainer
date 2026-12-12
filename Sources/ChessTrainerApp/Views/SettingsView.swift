@@ -165,9 +165,8 @@ struct SettingsView: View {
                     .accessibilityIdentifier("hintsEnabledToggle")
 
                 if coachingPreferences.hintsEnabled {
-                    Toggle("Level 1: Hint", isOn: $coachingPreferences.level1Enabled)
-                    Toggle("Level 2: Positional", isOn: $coachingPreferences.level2Enabled)
-                    Toggle("Level 3: Reveal", isOn: $coachingPreferences.level3Enabled)
+                    Toggle("Level 1: Positional", isOn: $coachingPreferences.level1Enabled)
+                    Toggle("Level 2: Reveal", isOn: $coachingPreferences.level2Enabled)
                     Toggle("Board Hint Overlays & Arrows", isOn: $coachingPreferences.showBoardOverlays)
                         .accessibilityIdentifier("boardOverlaysToggle")
                 }

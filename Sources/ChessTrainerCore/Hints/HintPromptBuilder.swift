@@ -32,9 +32,8 @@ public enum HintPromptBuilder {
         }
 
         let cardLimit: Int = switch context.level {
-        case .nudge: 2
-        case .idea: 3
-        case .reveal: 3
+        case .idea: 2
+        case .reveal: 1
         }
         var cards = playbook.resolveCards(forIDs: candidateIDs, boostedIDs: boosted, limit: cardLimit)
         if cp <= -100,
@@ -118,25 +117,16 @@ public enum HintPromptBuilder {
         parts.append("Coaching Task (Level \(context.level.rawValue): \(context.level.title)):")
 
         switch context.level {
-        case .nudge:
-            parts.append("""
-            Give a short, concise Level 1 Hint: write MAXIMUM 1 sentence (8 to 15 words) naming the specific piece and its current square (e.g., "your bishop on c1" or "your rook on f1") or key target square. Stop immediately after the first sentence. Do NOT explain why, do NOT use vague filler ("the piece in question", "the position in question"), and do NOT add a second sentence.
-            Avoid revealing the move \(context.analysis.bestMoveSAN)\(destSquare.isEmpty ? "" : ", avoid naming destination square \(destSquare)"), and do not explicitly say which exact square to move to.
-            Write plain text without markdown formatting.
-            """)
         case .idea:
-            let cohesionClause = context.priorHints.isEmpty
-                ? "Write 2 to 3 direct sentences diagnosing the positional play using concrete piece and square notation (e.g., \"your bishop on c1\", \"the e5 square\"), and include a guiding question that prompts the player to think critically about how to improve their position."
-                : "Build directly on Level 1's clue in 2 to 3 direct sentences using concrete piece and square notation: diagnose the positional play and include a guiding question that prompts the player to think critically about what their next move should accomplish, without repeating Level 1 word-for-word."
             parts.append("""
-            \(cohesionClause)
+            Write 2 to 3 direct sentences diagnosing the positional play using concrete piece and square notation (e.g., "your bishop on c1", "the e5 square"), and include a guiding question that prompts the player to think critically about how to improve their position.
             Avoid revealing the exact move \(context.analysis.bestMoveSAN)\(destSquare.isEmpty ? "" : " or destination square \(destSquare)"). Never write filler like "the piece in question", "the position in question", or "the move under analysis".
             Write plain text without markdown formatting.
             """)
         case .reveal:
             let cohesionClause = context.priorHints.isEmpty
                 ? "Clearly reveal \(context.analysis.bestMoveSAN) as the best move, and give a thorough explanation in 3 to 4 crisp sentences using concrete square and piece notation covering why it is the best move (piece placement, key squares or lines, positional imbalances, and the follow-up plan)."
-                : "Complete the coaching progression from Level 1 and Level 2: clearly name \(context.analysis.bestMoveSAN) as the best move, and give a thorough explanation in 3 to 4 crisp sentences using concrete square and piece notation showing why \(context.analysis.bestMoveSAN) is the best move and how it fulfills the positional plan using ONLY the verified facts in Position Notes."
+                : "Complete the coaching progression from Level 1: clearly name \(context.analysis.bestMoveSAN) as the best move, and give a thorough explanation in 3 to 4 crisp sentences using concrete square and piece notation showing why \(context.analysis.bestMoveSAN) is the best move and how it fulfills the positional plan using ONLY the verified facts in Position Notes."
             parts.append("""
             \(cohesionClause)
             Describe strictly what \(context.analysis.bestMoveSAN) itself actually accomplishes—never confuse \(context.features.sideToMove)'s own pieces with the opponent's pieces, never write vague filler like "the position in question" or "the move under analysis", and only mention a pin, fork, check, or capture if Position Notes explicitly states it.
@@ -147,34 +137,130 @@ public enum HintPromptBuilder {
         return parts.joined(separator: "\n")
     }
 
+    public static func classicalMasterName(for card: CoachingCard) -> String {
+        let joined = card.sources.joined(separator: " ").lowercased()
+        if joined.contains("nimzowitsch") { return "Nimzowitsch" }
+        if joined.contains("capablanca") { return "Capablanca" }
+        if joined.contains("emanuel lasker") { return "Emanuel Lasker" }
+        if joined.contains("edward lasker") { return "Edward Lasker" }
+        if joined.contains("steinitz") { return "Steinitz" }
+        return "Classical theory"
+    }
+
+    /// Verified 1-sentence board diagnosis shown as Sentence 1 of every Level 1 (Positional) hint (never leaks destination).
+    public static func verifiedLevel2BoardLead(for context: GroundedHintContext) -> String {
+        let features = context.features
+        let pieceKind = features.recommendedMovePieceKind ?? "piece"
+        let origin = features.recommendedMoveOriginSquare
+
+        if let delta = features.move2DDelta, delta.isDefensiveRetreat, !delta.movingPieceUnderAttackBy.isEmpty {
+            let attackers = delta.movingPieceUnderAttackBy.joined(separator: " and ")
+            if let threat = context.opponentThreat, threat.toSquare != delta.originSquare {
+                return "Your \(delta.pieceKind) on \(delta.originSquare) is attacked by \(attackers), while \(threat.description.lowercased())."
+            }
+            return "Your \(delta.pieceKind) on \(delta.originSquare) is under direct attack by \(attackers)."
+        }
+
+        if let threat = context.opponentThreat {
+            if let origin {
+                return "\(threat.description), and your \(pieceKind) on \(origin) can help answer it."
+            }
+            return "\(threat.description)."
+        }
+
+        if let origin,
+           let plan = features.positionalPlan,
+           let dest = features.recommendedMoveDestinationSquare,
+           plan.friendlyPawnBreaks.contains(where: { $0.pawnSquare == origin && $0.breakSquare == dest })
+        {
+            return "\(plan.centerControlSummary) Your pawn on \(origin) is poised to challenge it."
+        }
+
+        if features.recommendedMoveIsCastling, let origin {
+            return "Your king remains uncastled on \(origin) while central tension builds."
+        }
+
+        if let firstPin = features.pins.first {
+            let pinnerOwner = firstPin.pinnerColor == features.sideToMove ? "Your" : "The opponent's"
+            return "\(pinnerOwner) \(firstPin.pinnerPiece) on \(firstPin.pinnerSquare) pins the \(firstPin.pinnedPiece) on \(firstPin.pinnedSquare) to the \(firstPin.targetPiece) on \(firstPin.targetSquare)."
+        }
+
+        if let ownHanging = features.hangingPieces.first(where: { $0.color == features.sideToMove }) {
+            return "Your \(ownHanging.pieceName) on \(ownHanging.square) is currently undefended."
+        }
+
+        if let enemyHanging = features.hangingPieces.first(where: { $0.color != features.sideToMove }) {
+            return "The opponent's \(enemyHanging.pieceName) on \(enemyHanging.square) is undefended."
+        }
+
+        if let origin, let plan = features.positionalPlan {
+            let destPattern = features.recommendedMoveDestinationSquare.map {
+                #"\b"# + NSRegularExpression.escapedPattern(for: $0.lowercased()) + #"\b"#
+            }
+            let centerHasDest = destPattern.map {
+                plan.centerControlSummary.lowercased().range(of: $0, options: .regularExpression) != nil
+            } ?? false
+            if !centerHasDest {
+                return "\(plan.centerControlSummary) Focus on your \(pieceKind) on \(origin)."
+            }
+            return "Your \(pieceKind) on \(origin) is key to the next positional step."
+        }
+
+        if let origin {
+            return "Your \(pieceKind) on \(origin) needs a better square to coordinate with your army."
+        }
+        return "Look at how your pieces coordinate around the center."
+    }
+
+    /// Verified 1-sentence move reveal shown as Sentence 1 of every Level 2 (Reveal) hint.
+    public static func verifiedLevel3MoveLead(for context: GroundedHintContext) -> String {
+        let san = context.analysis.bestMoveSAN
+        let features = context.features
+
+        if let delta = features.move2DDelta {
+            if delta.isDefensiveRetreat, !delta.movingPieceUnderAttackBy.isEmpty {
+                let attackers = delta.movingPieceUnderAttackBy.joined(separator: " and ")
+                return "Play \(san) to move your \(delta.pieceKind) from \(delta.originSquare) to \(delta.destinationSquare), stepping away from \(attackers)."
+            }
+            if features.recommendedMoveIsCastling {
+                return "Play \(san) to castle your king to safety and connect your rooks."
+            }
+            if let capture = features.recommendedMoveCaptures {
+                return "Play \(san), moving your \(delta.pieceKind) from \(delta.originSquare) to \(delta.destinationSquare) (\(capture))."
+            }
+            return "Play \(san), moving your \(delta.pieceKind) from \(delta.originSquare) to \(delta.destinationSquare)."
+        }
+
+        if let summary = features.recommendedMoveSummary {
+            return "Play \(san): \(summary)."
+        }
+        return "Play \(san) as the strongest move here."
+    }
+
     /// Compact system instructions tailored for Apple's ~3B on-device model to focus on coaching mindset.
     public static func compactOnDeviceInstructions(for level: HintLevel) -> String {
-        let levelRole: String
-        let styleExample: String
         switch level {
-        case .nudge:
-            levelRole = "You are an insightful chess coach giving a crisp 1-sentence Level 1 hint before the player moves."
-            styleExample = "Style example (different board — NEVER copy its squares): \"Your pawn on b7 can help challenge the opponent's central control.\""
         case .idea:
-            levelRole = "You are an insightful chess coach teaching the overarching strategic plan (pawn structure, central tension, king safety, or piece harmony) and asking a guiding question."
-            styleExample = "Style example (different board — NEVER copy its squares): \"White holds a broad pawn center on e4 and d4. Challenging a strong pawn center with a timely pawn break prevents your pieces from getting cramped. Which pawn on your queenside can strike at that center?\""
+            return """
+            You are a classical chess coach (Capablanca, Nimzowitsch, Lasker, Steinitz).
+            The verified board situation is ALREADY written as Sentence 1—do NOT repeat it or describe new squares.
+            Your ONLY job: write 1 short sentence (10 to 18 words) stating the classical strategic principle, followed by 1 pointed question (10 to 18 words, ending with '?') that helps the player discover the best move.
+            Rules:
+            1. Keep it concise (~20 to 35 words total). Never start with praise or mention "Stockfish", "engine", "centipawn", or "student".
+            2. ONLY mention squares that appear in "Active squares" below—or use zero squares and focus on the strategic idea.
+            3. NEVER name or suggest any specific move, capture, pawn push, or destination square.
+            """
         case .reveal:
-            levelRole = "You are an insightful chess coach revealing the best move and explaining the strategic why behind it."
-            styleExample = "Style example (different board — NEVER copy its squares): \"Play c5 to strike White's d4 pawn directly. Challenging the center immediately gains space for your pieces and prevents White from consolidating unopposed. Expect White to defend d4 or advance, opening lines for your queen and bishop.\""
+            return """
+            You are a chess coach explaining WHY the revealed best move works.
+            The move-reveal sentence is ALREADY written as Sentence 1—do NOT repeat it.
+            Your ONLY job: write 1 to 2 crisp sentences (18 to 35 words total) explaining why this move works strategically or tactically, using only verified facts from the brief.
+            Rules:
+            1. Do NOT list future follow-up moves or multi-move continuations.
+            2. ONLY mention squares listed under "Active squares" in the brief.
+            3. Never mention "Stockfish", "engine", "centipawn", or "student", and match tone to the evaluation.
+            """
         }
-        let noLeakRule = level < .reveal
-            ? "\n6. NEVER name or suggest any specific move (SAN like Nf3 or dxe5), capture target, pawn push, or destination square — save the exact move for Level 3."
-            : ""
-        return """
-        \(levelRole)
-        Rules:
-        1. Coach the player's thinking (threat, principle, trade-off)—never open with praise ("Great choice", "Well done") and never say "Stockfish", "the engine", "centipawn", "principal variation", or "student".
-        2. ONLY mention squares that appear in "Allowed squares" in the brief below. NEVER invent or extrapolate other squares, diagonals (like a1-h8), or files not listed.
-        3. Never claim a piece moves or attacks in an impossible direction (pawns only move forward along their own file or capture diagonally 1 file over).
-        4. Never write vague filler like "in question", "under analysis", "the recommended move", or "in this position".
-        5. Match tone to the evaluation (frame negative evaluations as practical defense or counterplay, never winning).\(noLeakRule)
-        \(styleExample)
-        """
     }
 
     /// Builds a stripped, focused Coaching Brief for Apple's on-device Foundation Model.
@@ -185,7 +271,7 @@ public enum HintPromptBuilder {
         let features = context.features
         let evalDisplay = context.analysis.evaluation.displayString(for: context.sideToMove)
         let assessment = context.analysis.evaluation.assessment(for: context.sideToMove).rawValue
-        let allowedSquaresList = EvaluationConflictGuard.allowedSquares(for: context).sorted().joined(separator: ", ")
+        let activeSquaresList = EvaluationConflictGuard.allowedSquares(for: context).sorted().joined(separator: ", ")
 
         var parts: [String] = []
         parts.append("Side to move: \(features.sideToMove)")
@@ -193,113 +279,32 @@ public enum HintPromptBuilder {
         if let opening = features.opening {
             parts.append("Opening: \(opening.eco) \(opening.name)")
         }
-        if !allowedSquaresList.isEmpty {
-            parts.append("Allowed squares (ONLY cite squares from this list): \(allowedSquaresList)")
+        if !activeSquaresList.isEmpty {
+            parts.append("Active squares (ONLY mention squares from this list): \(activeSquaresList)")
         }
 
         switch context.level {
-        case .nudge:
-            if let pieceKind = features.recommendedMovePieceKind, let origin = features.recommendedMoveOriginSquare {
-                parts.append("Piece to focus on: \(features.sideToMove)'s \(pieceKind) on \(origin)")
-            }
-            if let delta = features.move2DDelta, !delta.movingPieceUnderAttackBy.isEmpty {
-                parts.append("Immediate threat: \(features.sideToMove)'s \(delta.pieceKind) on \(delta.originSquare) is under attack by \(delta.movingPieceUnderAttackBy.joined(separator: ", ")).")
-            } else if let threat = context.opponentThreat {
-                parts.append("Immediate threat: \(threat.description)")
-            } else {
-                parts.append("Immediate threat: none — you have time to improve your position.")
-            }
-            if let delta = features.move2DDelta {
-                let filteredConcepts = Self.conceptsWithoutDestinationLeak(delta.moveVerifiedConcepts, features: features)
-                if !filteredConcepts.isEmpty {
-                    parts.append("Coaching theme: \(filteredConcepts.prefix(2).joined(separator: "; "))")
-                } else if let cue = features.nudgeFocusCue {
-                    parts.append("Goal: \(cue)")
-                }
-            } else if let cue = features.nudgeFocusCue {
-                parts.append("Goal: \(cue)")
-            }
-            if let firstPin = features.pins.first {
-                let pinnerOwner = firstPin.pinnerColor == features.sideToMove ? "Your (\(features.sideToMove)'s)" : "Opponent's (\(firstPin.pinnerColor)'s)"
-                let targetOwner = firstPin.pinnerColor == features.sideToMove ? "opponent's" : "your (\(features.sideToMove)'s)"
-                parts.append("Active tactic: \(pinnerOwner) \(firstPin.pinnerPiece) on \(firstPin.pinnerSquare) pins \(targetOwner) \(firstPin.pinnedPiece) on \(firstPin.pinnedSquare) to \(targetOwner) \(firstPin.targetPiece) on \(firstPin.targetSquare).")
-            } else if let firstHanging = features.hangingPieces.first {
-                let owner = firstHanging.color == features.sideToMove ? "Your (\(features.sideToMove)'s)" : "Opponent's (\(firstHanging.color)'s)"
-                parts.append("Active tactic: \(owner) \(firstHanging.pieceName) on \(firstHanging.square) is undefended.")
-            }
-            parts.append("Task: Write ONE short sentence (8 to 15 words) pointing the player to that piece on its current square and why it matters right now. Let the player discover the destination square.")
-
         case .idea:
-            parts.append("Game phase: \(features.imbalances.gamePhase.rawValue)")
+            parts.append("Verified board lead (already shown to player as Sentence 1 — do NOT repeat it): \"\(verifiedLevel2BoardLead(for: context))\"")
             if let pieceKind = features.recommendedMovePieceKind, let origin = features.recommendedMoveOriginSquare {
                 parts.append("Piece to focus on: \(features.sideToMove)'s \(pieceKind) on \(origin)")
             }
-            if let delta = features.move2DDelta, !delta.movingPieceUnderAttackBy.isEmpty {
-                parts.append("URGENT situation: Your \(delta.pieceKind) on \(delta.originSquare) is under attack by \(delta.movingPieceUnderAttackBy.joined(separator: ", ")).")
-            } else if let threat = context.opponentThreat {
-                parts.append("Immediate opponent threat: \(threat.description)")
-            } else {
-                parts.append("Immediate opponent threat: none — you have time to improve your position.")
-            }
-            if let delta = features.move2DDelta {
-                let filteredConcepts = Self.conceptsWithoutDestinationLeak(delta.moveVerifiedConcepts, features: features)
-                if !filteredConcepts.isEmpty {
-                    parts.append("Coaching theme: \(filteredConcepts.joined(separator: "; "))")
-                }
-                if !delta.openedFiles.isEmpty {
-                    parts.append("Lines that can open: \(delta.openedFiles.joined(separator: ", ")) file(s)")
-                }
-            } else if let cue = features.nudgeFocusCue {
-                parts.append("Coaching goal: \(cue)")
-            }
-
-            var relevantSquares = Set<String>()
-            if let origin = features.recommendedMoveOriginSquare { relevantSquares.insert(origin) }
-            for pin in features.pins {
-                relevantSquares.insert(pin.pinnerSquare)
-                relevantSquares.insert(pin.pinnedSquare)
-                relevantSquares.insert(pin.targetSquare)
-            }
-            for hp in features.hangingPieces {
-                relevantSquares.insert(hp.square)
-            }
-            let compactNotes = compactBoardFactLines(
-                for: features,
-                includeMoveDetails: false,
-                includeStructuralImbalances: true,
-                excludedDestinationSquare: features.recommendedMoveDestinationSquare,
-                relevantSquares: relevantSquares
-            )
-            parts.append(contentsOf: compactNotes)
-
-            if features.pins.isEmpty {
-                parts.append("Verified tactics: Pins=NONE, Forks=NONE\(features.hangingPieces.isEmpty ? ", Hanging=NONE" : "").")
-            }
-
             if let plan = features.positionalPlan {
-                parts.append("Center & structure: \(plan.centerControlSummary)")
-                parts.append("Positional comparison: \(plan.comparisonSummary)")
-                parts.append("The plan: \(plan.strategicPlanLine)")
-                let decisionNote: String = switch plan.sharpness {
-                case .forcingOnlyMove: "Only one move holds the position cleanly."
-                case .clearBestPlan: "One clear strategic plan stands out."
-                case .flexiblePlans: "Several playable plans exist; focus on the core positional theme."
-                }
-                parts.append("Decision type: \(decisionNote)")
+                parts.append("Strategic goal (do NOT reveal move): \(plan.strategicPlanLine)")
             }
-
             if let topCard = selectCoachingCards(for: context, playbook: playbook).first {
-                parts.append("Overarching theme (\(topCard.title)): \(topCard.positionalInsight)")
+                let master = classicalMasterName(for: topCard)
+                parts.append("Classical teaching card (\(master) — \(topCard.title)): \(topCard.positionalInsight)")
                 parts.append("How to think about the move: \(topCard.moveGuidance)")
             }
             if let prior = context.priorHints.last {
                 parts.append("Level 1 hint already shown: \"\(prior.text)\" (build on this without repeating it).")
             }
-            parts.append("Task: Teach the overarching strategic plan (such as pawn structure, central tension, king safety, or piece harmony) in 2 to 3 sentences and ask one guiding question so the player can discover the move themselves. Do NOT suggest any specific move, capture, or destination square.")
+            parts.append("Task: Write 1 short classical principle sentence + 1 pointed teaching question ending in '?' leading toward the best move, without naming any move or destination square.")
 
         case .reveal:
             parts.append("Best move to reveal: \(context.analysis.bestMoveSAN)")
-            parts.append("Verified move action: \(features.recommendedMoveSummary ?? context.analysis.bestMoveSAN)")
+            parts.append("Verified move lead (already shown to player as Sentence 1 — do NOT repeat it): \"\(verifiedLevel3MoveLead(for: context))\"")
 
             if let delta = features.move2DDelta, !delta.movingPieceUnderAttackBy.isEmpty {
                 parts.append("Immediate threat resolved: Your \(delta.pieceKind) on \(delta.originSquare) was under attack by \(delta.movingPieceUnderAttackBy.joined(separator: ", ")), and \(context.analysis.bestMoveSAN) moves it to safety on \(delta.destinationSquare).")
@@ -366,26 +371,18 @@ public enum HintPromptBuilder {
                 parts.append("Absent tactics (do NOT claim these): \(absent.joined(separator: ", ")).")
             }
 
-            if !context.plainEnglishPV.isEmpty {
-                parts.append("Plain-English continuation: \(context.plainEnglishPV.joined(separator: "; "))")
-            } else {
-                let continuation = context.analysis.principalVariationSAN.prefix(4).joined(separator: " ")
-                if !continuation.isEmpty {
-                    parts.append("Expected continuation: \(continuation)")
-                }
-            }
-
             let moveCardIDs = Set(features.recommendedMoveCardIDs)
-            if !moveCardIDs.isEmpty {
-                for card in selectCoachingCards(for: context, playbook: playbook) where moveCardIDs.contains(card.id) {
-                    parts.append("Key principle: \(card.positionalInsight)")
-                    break
-                }
+            if let card = selectCoachingCards(for: context, playbook: playbook).first(where: { moveCardIDs.contains($0.id) })
+                ?? selectCoachingCards(for: context, playbook: playbook).first
+            {
+                let master = classicalMasterName(for: card)
+                parts.append("Classical principle (\(master)): \(card.positionalInsight)")
             }
             if !context.priorHints.isEmpty {
                 let priorLines = context.priorHints.map { "L\($0.level.rawValue): \"\($0.text)\"" }.joined(separator: " | ")
                 parts.append("Previous hints shown: \(priorLines)")
             }
+            parts.append("Task: Write 1 to 2 crisp sentences explaining WHY \(context.analysis.bestMoveSAN) works strategically or tactically. Do NOT list future follow-up moves.")
         }
 
         return parts.joined(separator: "\n")

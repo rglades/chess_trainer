@@ -118,11 +118,11 @@ final class StrategicPlaybookTests: XCTestCase {
             depth: 14
         )
 
-        let nudgeContext = GroundedHintContext(analysis: equalAnalysis, features: features, sideToMove: .white, level: .nudge)
         let ideaContext = GroundedHintContext(analysis: equalAnalysis, features: features, sideToMove: .white, level: .idea)
+        let revealContext = GroundedHintContext(analysis: equalAnalysis, features: features, sideToMove: .white, level: .reveal)
 
-        XCTAssertLessThanOrEqual(HintPromptBuilder.selectCoachingCards(for: nudgeContext).count, 2)
-        XCTAssertLessThanOrEqual(HintPromptBuilder.selectCoachingCards(for: ideaContext).count, 4)
+        XCTAssertLessThanOrEqual(HintPromptBuilder.selectCoachingCards(for: ideaContext).count, 2)
+        XCTAssertLessThanOrEqual(HintPromptBuilder.selectCoachingCards(for: revealContext).count, 1)
 
         let ideaPrompt = HintPromptBuilder.buildPrompt(for: ideaContext)
         XCTAssertTrue(ideaPrompt.contains("Strategic Coaching Principles"))

@@ -51,8 +51,8 @@ final class EvaluationConflictGuardTests: XCTestCase {
         XCTAssertEqual(result.bestMoveSAN, "Nf3")
     }
 
-    func testCatchesMoveLeakOnNudge() {
-        let context = makeContext(eval: .centipawns(30), level: .nudge, bestMoveSAN: "Nf3")
+    func testCatchesMoveLeakOnPositionalHint() {
+        let context = makeContext(eval: .centipawns(30), level: .idea, bestMoveSAN: "Nf3")
         let result = EvaluationConflictGuard.validate(
             explanation: "Try playing Nf3 to develop your knight.",
             context: context
@@ -126,23 +126,8 @@ final class EvaluationConflictGuardTests: XCTestCase {
         XCTAssertTrue(EvaluationConflictGuard.auditFactualAccuracy(explanation: validated.text, context: context).isEmpty)
     }
 
-    func testEnforcesLevel1Brevity() {
-        let context = makeContext(eval: .centipawns(30), level: .nudge, bestMoveSAN: "Nf3")
-
-        // Multi-sentence verbose output should be trimmed to just the concise first sentence.
-        let verboseMulti = "Look at your kingside pieces to claim central influence. You want to develop rapidly so your pieces work together toward the center while keeping your king safe and preparing to castle early."
-        let trimmedResult = EvaluationConflictGuard.validate(explanation: verboseMulti, context: context)
-        XCTAssertEqual(trimmedResult.text, "Look at your kingside pieces to claim central influence.")
-        XCTAssertLessThanOrEqual(trimmedResult.text.split(whereSeparator: { $0.isWhitespace }).count, 18)
-
-        // Single huge run-on sentence should fall back to the concise 1-sentence grounded hint.
-        let verboseRunOn = "Consider how bringing out your undeveloped minor piece toward the central squares helps you control key territory while simultaneously preparing kingside castling and keeping all of your other pieces well coordinated in the opening phase."
-        let fallbackResult = EvaluationConflictGuard.validate(explanation: verboseRunOn, context: context)
-        XCTAssertLessThanOrEqual(fallbackResult.text.split(whereSeparator: { $0.isWhitespace }).count, 18)
-    }
-
     func testRejectsVagueFillerAndUsesOriginSquareNotation() {
-        let context = makeContext(eval: .centipawns(30), level: .nudge, bestMoveSAN: "Nf3")
+        let context = makeContext(eval: .centipawns(30), level: .idea, bestMoveSAN: "Nf3")
         XCTAssertEqual(context.features.recommendedMoveOriginSquare, "g1")
 
         let vague = "Consider activating the minor piece in question for the position under analysis."
@@ -155,7 +140,7 @@ final class EvaluationConflictGuardTests: XCTestCase {
         XCTAssertFalse(validated.text.lowercased().contains("in question"))
     }
 
-    func testRejectsWrongColorOwnershipAndLevel1Fragments() {
+    func testRejectsWrongColorOwnership() {
         // Exact Chigorin board: Black's bishop on g4 pins White's knight on f3 to queen on d1; White's best move is O-O or Be2.
         let fen = "rnbqk2r/1p2pp1p/p1p2p2/8/3P2b1/3B1N2/PPP2PPP/RNBQK2R w KQkq - 0 7"
         let position = Position(fen: fen)!
@@ -169,7 +154,7 @@ final class EvaluationConflictGuardTests: XCTestCase {
             principalVariationSAN: ["O-O", "Nd7"],
             depth: 14
         )
-        let context = GroundedHintContext(analysis: analysis, features: features, sideToMove: .white, level: .nudge)
+        let context = GroundedHintContext(analysis: analysis, features: features, sideToMove: .white, level: .idea)
 
         let wrongOwnership = "Your bishop on g4."
         let violations = EvaluationConflictGuard.auditFactualAccuracy(explanation: wrongOwnership, context: context)
@@ -272,11 +257,11 @@ final class EvaluationConflictGuardTests: XCTestCase {
         XCTAssertFalse(captureLeak.text.contains("captures"))
         XCTAssertFalse(captureLeak.text.contains("d5"))
 
-        let nudgeFallback = EvaluationConflictGuard.cohesiveGroundedFallback(
-            for: GroundedHintContext(analysis: analysis, features: features, sideToMove: .white, level: .nudge)
+        let ideaFallback = EvaluationConflictGuard.cohesiveGroundedFallback(
+            for: GroundedHintContext(analysis: analysis, features: features, sideToMove: .white, level: .idea)
         )
-        XCTAssertFalse(nudgeFallback.contains("captures"))
-        XCTAssertFalse(nudgeFallback.contains("d5"))
+        XCTAssertFalse(ideaFallback.contains("captures"))
+        XCTAssertFalse(ideaFallback.contains("d5"))
 
         let takeLeak = EvaluationConflictGuard.validate(
             explanation: "Take on d5 to resolve central tension right away. What changes in the center?",
@@ -310,7 +295,7 @@ final class EvaluationConflictGuardTests: XCTestCase {
             principalVariationSAN: ["c5"],
             depth: 12
         )
-        let l1Context = GroundedHintContext(analysis: analysis, features: features, sideToMove: .black, level: .nudge)
+        let l1Context = GroundedHintContext(analysis: analysis, features: features, sideToMove: .black, level: .idea)
 
         // Exact screenshot hallucination: pawn on c7 advancing toward empty e6
         let hallucinated = EvaluationConflictGuard.validate(
@@ -328,7 +313,7 @@ final class EvaluationConflictGuardTests: XCTestCase {
         XCTAssertTrue(factualIssues.contains(where: { $0.contains("Invalid bishop geometry") }))
 
         let goodScore = EvaluationConflictGuard.scoreCandidate(
-            "Your pawn on c7 can challenge White's center.",
+            "Your pawn on c7 can challenge White's center. How should it apply pressure?",
             context: l1Context
         )
         let badScore = EvaluationConflictGuard.scoreCandidate(
@@ -337,5 +322,69 @@ final class EvaluationConflictGuardTests: XCTestCase {
         )
         XCTAssertGreaterThan(goodScore, 0)
         XCTAssertLessThan(badScore, 0)
+    }
+
+    func testActiveSquareAllowlistBlocksBystanderA1AndAttackMapLie() {
+        // User's Benoni screenshot: White Qa4, Nd4, Black Bd7, pawn e5; best move Nb5.
+        let fen = "rn1qkb1r/pp1b1ppp/8/3pp3/Q2N4/2P5/PP2PPPP/RNB1KB1R w KQkq - 2 8"
+        let pos = Position(fen: fen)!
+        let features = FeatureExtractor.extract(position: pos, recommendedMoveSAN: "Nb5")
+        let threat = OpponentThreat(
+            san: "Bxa4",
+            fromSquare: "d7",
+            toSquare: "a4",
+            description: "Black's bishop on d7 threatens White's queen on a4"
+        )
+        let analysis = EngineAnalysis(
+            fen: fen,
+            bestMoveUCI: "d4b5",
+            bestMoveSAN: "Nb5",
+            evaluation: .centipawns(40),
+            principalVariationUCI: ["d4b5", "a7a6"],
+            principalVariationSAN: ["Nb5", "a6"],
+            depth: 12
+        )
+        let ideaContext = GroundedHintContext(
+            analysis: analysis,
+            features: features,
+            sideToMove: .white,
+            level: .idea,
+            opponentThreat: threat
+        )
+
+        let allowed = EvaluationConflictGuard.allowedSquares(for: ideaContext)
+        XCTAssertTrue(allowed.contains("d4"))
+        XCTAssertTrue(allowed.contains("e5"))
+        XCTAssertTrue(allowed.contains("a4"))
+        XCTAssertTrue(allowed.contains("d7"))
+        XCTAssertFalse(allowed.contains("a1"))
+        XCTAssertFalse(allowed.contains("h8"))
+
+        let screenshotHallucination = "Your knight on d4 remains a key defender while the pawn on e5 exerts pressure from a1 to h8, creating tension across the central squares including d4 and e5. How can your knight shift to a safer square while maintaining influence over the squares a1 and d4 without exposing other pieces to immediate threat?"
+        let validated = EvaluationConflictGuard.validate(explanation: screenshotHallucination, context: ideaContext)
+        XCTAssertTrue(validated.wasOverriddenByGuard)
+        XCTAssertFalse(validated.text.contains("a1"))
+        XCTAssertFalse(validated.text.contains("h8"))
+
+        // Attack-map check rejects false attack/guard claims
+        let attackViolations = EvaluationConflictGuard.auditFactualAccuracy(
+            explanation: "Your knight on d4 attacks e5.",
+            context: ideaContext
+        )
+        XCTAssertTrue(attackViolations.contains(where: { $0.contains("False attack/defense claim") }))
+
+        // Level 3 fallback has no Expected follow-up dump
+        let revealFallback = EvaluationConflictGuard.cohesiveGroundedFallback(
+            for: GroundedHintContext(
+                analysis: analysis,
+                features: features,
+                sideToMove: .white,
+                level: .reveal,
+                opponentThreat: threat,
+                plainEnglishPV: ["White plays Nb5", "Black plays a6"]
+            )
+        )
+        XCTAssertTrue(revealFallback.contains("Nb5"))
+        XCTAssertFalse(revealFallback.contains("Expected follow-up:"))
     }
 }

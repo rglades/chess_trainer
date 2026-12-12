@@ -188,8 +188,8 @@ struct TestRunner {
             let okRes = EvaluationConflictGuard.validate(explanation: "Nf3 develops the knight.", context: posCtx)
             try expectEqual(okRes.wasOverriddenByGuard, false)
 
-            let nudgeCtx = GroundedHintContext(analysis: posAnalysis, features: features, sideToMove: .white, level: .nudge)
-            let leakRes = EvaluationConflictGuard.validate(explanation: "Play Nf3 now.", context: nudgeCtx)
+            let ideaCtx = GroundedHintContext(analysis: posAnalysis, features: features, sideToMove: .white, level: .idea)
+            let leakRes = EvaluationConflictGuard.validate(explanation: "Play Nf3 now.", context: ideaCtx)
             try expectEqual(leakRes.wasOverriddenByGuard, true)
             try expectEqual(leakRes.bestMoveSAN, nil)
         }
@@ -210,10 +210,10 @@ struct TestRunner {
                 depth: 14
             )
             let prompt = HintPromptBuilder.buildPrompt(
-                for: GroundedHintContext(analysis: analysis, features: features, sideToMove: .black, level: .nudge)
+                for: GroundedHintContext(analysis: analysis, features: features, sideToMove: .black, level: .idea)
             )
             try expect(prompt.contains("C50 Italian Game"), "Expected Italian Game in prompt")
-            try expect(prompt.contains("Avoid revealing the move Bc5"), "Expected nudge constraint")
+            try expect(prompt.contains("Avoid revealing the exact move Bc5"), "Expected idea constraint")
         }
 
         // 4b. Live FoundationModelsHintService (if Apple Intelligence is available)
@@ -229,23 +229,17 @@ struct TestRunner {
             let analysis = try await service.analyze(fen: fen, depth: 8, moveTimeMs: 400)
             let features = FeatureExtractor.extract(position: .standard, recommendedMoveSAN: analysis.bestMoveSAN)
 
-            let nudge = try await hintService.generateHint(
-                context: GroundedHintContext(analysis: analysis, features: features, sideToMove: .white, level: .nudge)
-            )
-            try expect(!nudge.text.isEmpty, "Expected non-empty Level 1 hint")
-            logLine("  [LLM L1]: \(nudge.text)")
-
             let idea = try await hintService.generateHint(
                 context: GroundedHintContext(analysis: analysis, features: features, sideToMove: .white, level: .idea)
             )
-            try expect(!idea.text.isEmpty, "Expected non-empty Level 2 hint")
-            logLine("  [LLM L2]: \(idea.text)")
+            try expect(!idea.text.isEmpty, "Expected non-empty Level 1 hint")
+            logLine("  [LLM L1]: \(idea.text)")
 
             let reveal = try await hintService.generateHint(
                 context: GroundedHintContext(analysis: analysis, features: features, sideToMove: .white, level: .reveal)
             )
-            try expect(!reveal.text.isEmpty, "Expected non-empty Level 3 hint")
-            logLine("  [LLM L3]: \(reveal.text)")
+            try expect(!reveal.text.isEmpty, "Expected non-empty Level 2 hint")
+            logLine("  [LLM L2]: \(reveal.text)")
 
             // Audit 3 more diverse positions (Pin, Hanging Piece, Losing Position)
             let scenarios: [(name: String, fen: String, side: Piece.Color)] = [
@@ -258,18 +252,18 @@ struct TestRunner {
                 let scAnalysis = try await service.analyze(fen: scenario.fen, depth: 8, moveTimeMs: 300)
                 let scFeatures = FeatureExtractor.extract(position: pos, recommendedMoveSAN: scAnalysis.bestMoveSAN)
                 let l1 = try await hintService.generateHint(
-                    context: GroundedHintContext(analysis: scAnalysis, features: scFeatures, sideToMove: scenario.side, level: .nudge)
+                    context: GroundedHintContext(analysis: scAnalysis, features: scFeatures, sideToMove: scenario.side, level: .idea)
                 )
-                let l3 = try await hintService.generateHint(
+                let l2 = try await hintService.generateHint(
                     context: GroundedHintContext(analysis: scAnalysis, features: scFeatures, sideToMove: scenario.side, level: .reveal)
                 )
                 logLine("  [\(scenario.name) | best=\(scAnalysis.bestMoveSAN) eval=\(scAnalysis.evaluation.displayString)]")
                 logLine("    L1: \(l1.text)")
-                logLine("    L3: \(l3.text)")
+                logLine("    L2: \(l2.text)")
                 try expect(!l1.text.lowercased().contains("the engine"), "L1 should not mention 'the engine'")
-                try expect(!l3.text.lowercased().contains("the engine"), "L3 should not mention 'the engine'")
-                try expect(!l3.text.lowercased().contains("great choice"), "L3 should not praise unplayed move")
-                try expect(!l3.text.lowercased().contains("student"), "L3 should not call player 'student'")
+                try expect(!l2.text.lowercased().contains("the engine"), "L2 should not mention 'the engine'")
+                try expect(!l2.text.lowercased().contains("great choice"), "L2 should not praise unplayed move")
+                try expect(!l2.text.lowercased().contains("student"), "L2 should not call player 'student'")
             }
 
             // Audit progressive L1 -> L2 -> L3 cohesion & truthfulness on 1. d4 d5 2. c3 e6 (Bf4)
@@ -279,21 +273,17 @@ struct TestRunner {
             let qpAnalysis = try await service.analyze(fen: qpFen, depth: 10, moveTimeMs: 350)
             let qpFeatures = FeatureExtractor.extract(position: qpPos, recommendedMoveSAN: qpAnalysis.bestMoveSAN, opening: qpOpening)
 
-            let qpCtx1 = GroundedHintContext(analysis: qpAnalysis, features: qpFeatures, sideToMove: .white, level: .nudge, priorHints: [])
+            let qpCtx1 = GroundedHintContext(analysis: qpAnalysis, features: qpFeatures, sideToMove: .white, level: .idea, priorHints: [])
             let qpL1 = try await hintService.generateHint(context: qpCtx1)
-            let qpCtx2 = GroundedHintContext(analysis: qpAnalysis, features: qpFeatures, sideToMove: .white, level: .idea, priorHints: [qpL1])
+            let qpCtx2 = GroundedHintContext(analysis: qpAnalysis, features: qpFeatures, sideToMove: .white, level: .reveal, priorHints: [qpL1])
             let qpL2 = try await hintService.generateHint(context: qpCtx2)
-            let qpCtx3 = GroundedHintContext(analysis: qpAnalysis, features: qpFeatures, sideToMove: .white, level: .reveal, priorHints: [qpL1, qpL2])
-            let qpL3 = try await hintService.generateHint(context: qpCtx3)
 
             logLine("  [Queen's Pawn (1. d4 d5 2. c3 e6) | best=\(qpAnalysis.bestMoveSAN) eval=\(qpAnalysis.evaluation.displayString)]")
             logLine("    L1 (guard=\(qpL1.wasOverriddenByGuard)): \(qpL1.text)")
             logLine("    L2 (guard=\(qpL2.wasOverriddenByGuard)): \(qpL2.text)")
-            logLine("    L3 (guard=\(qpL3.wasOverriddenByGuard)): \(qpL3.text)")
             try expect(EvaluationConflictGuard.auditFactualAccuracy(explanation: qpL1.text, context: qpCtx1).isEmpty, "QP L1 must be factually accurate")
             try expect(EvaluationConflictGuard.auditFactualAccuracy(explanation: qpL2.text, context: qpCtx2).isEmpty, "QP L2 must be factually accurate")
-            try expect(EvaluationConflictGuard.auditFactualAccuracy(explanation: qpL3.text, context: qpCtx3).isEmpty, "QP L3 must be factually accurate")
-            try expect(EvaluationConflictGuard.auditCohesion(explanation: qpL3.text, context: qpCtx3).isEmpty, "QP L3 must pass cohesion audit")
+            try expect(EvaluationConflictGuard.auditCohesion(explanation: qpL2.text, context: qpCtx2).isEmpty, "QP L2 must pass cohesion audit")
 
             // Real-game Coaching Brief scenarios (User screenshots + live 3-turn game):
             let controller = await MainActor.run {
@@ -320,19 +310,16 @@ struct TestRunner {
                     ? AlternativeComparison(alternativeSAN: "Bg3", opponentReplySAN: "h5", evalDropCP: 90, summary: "Tempting alternative Bg3 is weaker because the opponent can reply h5")
                     : nil
 
-                let c1 = GroundedHintContext(analysis: analysis, features: feat, sideToMove: .white, level: .nudge, plainEnglishPV: pvText, alternativeComparison: altComp)
+                let c1 = GroundedHintContext(analysis: analysis, features: feat, sideToMove: .white, level: .idea, plainEnglishPV: pvText, alternativeComparison: altComp)
                 let h1 = try await hintService.generateHint(context: c1)
-                let c2 = GroundedHintContext(analysis: analysis, features: feat, sideToMove: .white, level: .idea, priorHints: [h1], plainEnglishPV: pvText, alternativeComparison: altComp)
+                let c2 = GroundedHintContext(analysis: analysis, features: feat, sideToMove: .white, level: .reveal, priorHints: [h1], plainEnglishPV: pvText, alternativeComparison: altComp)
                 let h2 = try await hintService.generateHint(context: c2)
-                let c3 = GroundedHintContext(analysis: analysis, features: feat, sideToMove: .white, level: .reveal, priorHints: [h1, h2], plainEnglishPV: pvText, alternativeComparison: altComp)
-                let h3 = try await hintService.generateHint(context: c3)
 
                 logLine("  [\(scenario.name) | best=\(analysis.bestMoveSAN)]")
                 logLine("    L1 (guard=\(h1.wasOverriddenByGuard)): \(h1.text)")
                 logLine("    L2 (guard=\(h2.wasOverriddenByGuard)): \(h2.text)")
-                logLine("    L3 (guard=\(h3.wasOverriddenByGuard)): \(h3.text)")
+                try expect(EvaluationConflictGuard.auditFactualAccuracy(explanation: h1.text, context: c1).isEmpty, "\(scenario.name) L1 must pass factual audit")
                 try expect(EvaluationConflictGuard.auditFactualAccuracy(explanation: h2.text, context: c2).isEmpty, "\(scenario.name) L2 must pass factual audit")
-                try expect(EvaluationConflictGuard.auditFactualAccuracy(explanation: h3.text, context: c3).isEmpty, "\(scenario.name) L3 must pass factual audit")
             }
 
             // Live 3-turn played game via GameController requesting L1 -> L2 -> L3 on move 3:
@@ -438,19 +425,15 @@ struct TestRunner {
 
             await controller.requestNextHint()
             let lvl1 = await MainActor.run { controller.currentHintLevel }
-            try expectEqual(lvl1, .nudge)
+            try expectEqual(lvl1, .idea)
 
             await controller.requestNextHint()
             let lvl2 = await MainActor.run { controller.currentHintLevel }
-            try expectEqual(lvl2, .idea)
-
-            await controller.requestNextHint()
-            let lvl3 = await MainActor.run { controller.currentHintLevel }
             let revealMove = await MainActor.run { controller.currentHint?.bestMoveSAN }
-            try expectEqual(lvl3, .reveal)
+            try expectEqual(lvl2, .reveal)
             try expectEqual(revealMove, "Nf3")
 
-            // 1 post-opponent-move eval + 1 depth-14 hint analysis + 1 depth-8 opponent threat probe (reused across L1 -> L2 -> L3).
+            // 1 post-opponent-move eval + 1 depth-14 hint analysis + 1 depth-8 opponent threat probe (reused across L1 -> L2).
             let calls = await engine.analyzeCallCount
             try expectEqual(calls, 3)
 
@@ -576,7 +559,7 @@ struct TestRunner {
                 principalVariationSAN: ["c5"],
                 depth: 12
             )
-            let l1Ctx = GroundedHintContext(analysis: analysis, features: features, sideToMove: .black, level: .nudge)
+            let l1Ctx = GroundedHintContext(analysis: analysis, features: features, sideToMove: .black, level: .idea)
             let badOutput = EvaluationConflictGuard.validate(
                 explanation: "Your pawn on c7 needs to advance toward e6 to reinforce control of the center.",
                 context: l1Ctx

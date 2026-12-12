@@ -132,13 +132,9 @@ public enum EvaluationConflictGuard {
             )
         }
 
-        let finalText = context.level == .nudge
-            ? enforceLevel1Brevity(trimmed, context: context)
-            : trimmed
-
         return GraduatedHint(
             level: context.level,
-            text: finalText,
+            text: trimmed,
             engineEvalDisplay: evalDisplay,
             bestMoveSAN: context.level == .reveal ? context.analysis.bestMoveSAN : nil,
             wasOverriddenByGuard: false,
@@ -168,14 +164,8 @@ public enum EvaluationConflictGuard {
         if let filler = vagueFillerPhrases.first(where: { lower.contains($0) }) {
             issues.append("Contains vague meta-filler ('\(filler)'); name the specific piece and square directly (e.g., 'your rook on f1') instead")
         }
-        if context.level == .nudge {
-            let wordCount = trimmed.split(whereSeparator: { $0.isWhitespace }).count
-            let sentenceCount = splitSentences(trimmed).count
-            if wordCount < minLevel1Words {
-                issues.append("Level 1 hint is an incomplete fragment (\(wordCount) words); write ONE complete sentence of 8 to 15 words")
-            } else if wordCount > maxLevel1Words || sentenceCount > 1 {
-                issues.append("Level 1 hint is too verbose (\(wordCount) words, \(sentenceCount) sentences); shorten to ONE concise sentence under 15 words")
-            }
+        if context.level == .idea, !trimmed.contains("?") {
+            issues.append("Level 1 Positional hint must end with a critical-thinking teaching question ('?')")
         }
         return issues
     }
@@ -340,19 +330,67 @@ public enum EvaluationConflictGuard {
             }
         }
 
-        // Strict Square Allowlist: every square mentioned in prose must be grounded for this level.
+        // Strict Active-Square Allowlist: every square mentioned in prose must be one of the active squares for this turn.
         let allowlist = allowedSquares(for: context)
         if !allowlist.isEmpty {
-            let scrubbed = explanation
-                .replacingOccurrences(of: #"\b[a-h][1-8][-–][a-h][1-8]\b"#, with: " ", options: .regularExpression)
             if let sqRegex = try? NSRegularExpression(pattern: #"\b([a-h][1-8])\b"#, options: [.caseInsensitive]) {
-                let fullRange = NSRange(scrubbed.startIndex..., in: scrubbed)
+                let fullRange = NSRange(explanation.startIndex..., in: explanation)
                 var flagged = Set<String>()
-                for match in sqRegex.matches(in: scrubbed, range: fullRange) {
-                    guard let sqRange = Range(match.range(at: 1), in: scrubbed) else { continue }
-                    let sq = scrubbed[sqRange].lowercased()
+                for match in sqRegex.matches(in: explanation, range: fullRange) {
+                    guard let sqRange = Range(match.range(at: 1), in: explanation) else { continue }
+                    let sq = explanation[sqRange].lowercased()
                     if !allowlist.contains(sq), flagged.insert(sq).inserted {
-                        violations.append("Unverified square '\(sq)' outside grounded position allowlist")
+                        violations.append("Unverified square '\(sq)' outside active-square allowlist")
+                    }
+                }
+            }
+        }
+
+        // Catch impossible long-range "from X to Y" line-pressure claims by pawns or knights.
+        for clause in clauses {
+            let lower = clause.lowercased()
+            if !isNegated(lower),
+               matchesRegex(#"\b(pawn|knight)\b[^.!?;]*?\bfrom\s+[a-h][1-8]\s+to\s+[a-h][1-8]\b"#, in: lower),
+               !matchesRegex(#"\b(move|moves|moving|jump|jumps|jumping|advance|advances|advancing|relocat\w+|step\w*)(?:\s+\w+){0,3}\s+from\s+[a-h][1-8]\s+to\s+[a-h][1-8]\b"#, in: lower)
+            {
+                violations.append("Invalid chess geometry (pawns and knights do not exert long-range line pressure) in clause: '\(clause)'")
+            }
+        }
+
+        // Real Attack-Map Verification: verify explicit "<piece> on <orig> attacks/defends/pins <dest>" claims against ChessKit geometry.
+        if let startPos = Position(fen: context.analysis.fen) {
+            var postPos: Position?
+            if context.level == .reveal, let bestMove = Move(san: context.analysis.bestMoveSAN, position: startPos) {
+                var afterBoard = Board(position: startPos)
+                if let executed = afterBoard.move(pieceAt: bestMove.start, to: bestMove.end) {
+                    if case .promotion = afterBoard.state, let promoted = bestMove.promotedPiece {
+                        _ = afterBoard.completePromotion(of: executed, to: promoted.kind)
+                    }
+                    postPos = afterBoard.position
+                }
+            }
+
+            let attackClaimPattern = #"\b(pawn|knight|bishop|rook|queen|king)\s+on\s+([a-h][1-8])\b[^.!?;,]*?\b(attacks|attacking|threatens|threatening|defends|defending|guards|guarding|pins|pinning)\b[^.!?;,]*?\b([a-h][1-8])\b"#
+            if let attackRegex = try? NSRegularExpression(pattern: attackClaimPattern, options: [.caseInsensitive]) {
+                for clause in clauses {
+                    let lower = clause.lowercased()
+                    guard !isNegated(lower), !lower.hasPrefix("if "), !lower.hasPrefix("after ") else { continue }
+                    let clauseRange = NSRange(clause.startIndex..., in: clause)
+                    for match in attackRegex.matches(in: clause, range: clauseRange) {
+                        guard let kindRange = Range(match.range(at: 1), in: clause),
+                              let origRange = Range(match.range(at: 2), in: clause),
+                              let destRange = Range(match.range(at: 4), in: clause)
+                        else { continue }
+                        let kind = clause[kindRange].lowercased()
+                        let orig = clause[origRange].lowercased()
+                        let dest = clause[destRange].lowercased()
+                        guard orig != dest else { continue }
+
+                        let preTargets = FeatureExtractor.squaresAttackedByPiece(at: orig, in: startPos)
+                        let postTargets = postPos.map { FeatureExtractor.squaresAttackedByPiece(at: orig, in: $0) } ?? []
+                        if !preTargets.contains(dest) && !postTargets.contains(dest) {
+                            violations.append("False attack/defense claim: \(kind) on \(orig) does not attack or guard \(dest)")
+                        }
                     }
                 }
             }
@@ -360,9 +398,15 @@ public enum EvaluationConflictGuard {
 
         // 2D Legal Piece-Movement & Target Geometry Check: catch impossible moves like "pawn on c7 ... toward e6".
         if let startPos = Position(fen: context.analysis.fen) {
-            let geomPattern = #"\b(pawn|knight|bishop|rook|queen|king)\s+on\s+([a-h][1-8])\b[^.!?;]*?\b(advance|advances|advancing|move|moves|moving|push|pushes|pushing|retreat|retreats|heading|head|go|goes|toward|towards|to|into|onto|reach|reaches|attack|attacks|attacking|challenge|challenges|strike|strikes|eye|eyes|control|controls|pin|pins)\b[^.!?;]*?\b([a-h][1-8])\b"#
+            let geomPattern = #"\b(pawn|knight|bishop|rook|queen|king)\s+on\s+([a-h][1-8])\b[^.!?;,]*?\b(advance|advances|advancing|move|moves|moving|push|pushes|pushing|retreat|retreats|heading|head|go|goes|toward|towards|to|into|onto|reach|reaches|attack|attacks|attacking|challenge|challenges|strike|strikes|eye|eyes|control|controls|pin|pins)\b[^.!?;,]*?\b([a-h][1-8])\b"#
             if let geomRegex = try? NSRegularExpression(pattern: geomPattern, options: [.caseInsensitive]) {
                 for clause in clauses {
+                    let lowerClause = clause.lowercased()
+                    guard !lowerClause.contains("attacked by"),
+                          !lowerClause.contains("attack by"),
+                          !lowerClause.contains("threatened by"),
+                          !lowerClause.contains("pressure from")
+                    else { continue }
                     let clauseRange = NSRange(clause.startIndex..., in: clause)
                     for match in geomRegex.matches(in: clause, range: clauseRange) {
                         guard let kindRange = Range(match.range(at: 1), in: clause),
@@ -464,101 +508,36 @@ public enum EvaluationConflictGuard {
         evalNote: String? = nil
     ) -> String {
         let features = context.features
-        let side = features.sideToMove
         let topCard = HintPromptBuilder.selectCoachingCards(for: context).first
-        let cue = features.nudgeFocusCue ?? "improving \(side)'s piece coordination and central influence"
 
         switch context.level {
-        case .nudge:
-            if let evalNote {
-                return "\(evalNote) Focus on \(cue)."
-            }
-            if let delta = features.move2DDelta, delta.isDefensiveRetreat {
-                return "Your \(delta.pieceKind) on \(delta.originSquare) is under attack—find a safe square for it."
-            }
-            if let plan = features.positionalPlan,
-               let origin = features.recommendedMoveOriginSquare,
-               let dest = features.recommendedMoveDestinationSquare,
-               let brk = plan.friendlyPawnBreaks.first(where: { $0.pawnSquare == origin && $0.breakSquare == dest })
-            {
-                let oppLabel = (context.sideToMove == .white) ? "Black" : "White"
-                return "Your pawn on \(brk.pawnSquare) can help challenge \(oppLabel)'s center."
-            }
-            if let cue = features.nudgeFocusCue {
-                let candidate = polishSentence("Focus on \(cue).")
-                if candidate.split(whereSeparator: { $0.isWhitespace }).count <= maxLevel1Words {
-                    return candidate
-                }
-            }
-            if let pieceKind = features.recommendedMovePieceKind, let origin = features.recommendedMoveOriginSquare {
-                return "Look closely at activating your \(pieceKind) on \(origin)."
-            }
-            if let pieceKind = features.recommendedMovePieceKind {
-                return "Look closely at activating your \(pieceKind)."
-            }
-            return "Focus on \(cue)."
-
         case .idea:
             var sentences: [String] = []
             if let evalNote {
                 sentences.append(evalNote)
             }
+            sentences.append(HintPromptBuilder.verifiedLevel2BoardLead(for: context))
             if let delta = features.move2DDelta, delta.isDefensiveRetreat {
-                let attackers = delta.movingPieceUnderAttackBy.joined(separator: ", ")
-                sentences.append("Your \(delta.pieceKind) on \(delta.originSquare) is under attack by \(attackers).")
-                sentences.append("Ask yourself: which safe square keeps your \(delta.pieceKind) active without inviting further harassment?")
-                return sentences.joined(separator: " ")
-            }
-            if let plan = features.positionalPlan {
-                let destPattern = features.recommendedMoveDestinationSquare.map {
-                    #"\b"# + NSRegularExpression.escapedPattern(for: $0.lowercased()) + #"\b"#
-                }
-                let centerHasDest = destPattern.map { matchesRegex($0, in: plan.centerControlSummary.lowercased()) } ?? false
-                let planHasDest = destPattern.map { matchesRegex($0, in: plan.strategicPlanLine.lowercased()) } ?? false
-
-                if !centerHasDest {
-                    sentences.append(plan.centerControlSummary)
-                }
-                if let topCard {
-                    sentences.append(topCard.positionalInsight)
-                }
-                if !planHasDest {
-                    sentences.append("\(plan.strategicPlanLine) How can you carry out that plan while keeping your pieces coordinated?")
-                } else {
-                    sentences.append("Ask yourself: how can you prioritize \(cue) while keeping your pieces coordinated and your king safe?")
-                }
+                sentences.append("When pieces face pressure, prioritize safety while keeping active coordination. Which square lets your \(delta.pieceKind) on \(delta.originSquare) stay active safely?")
                 return sentences.joined(separator: " ")
             }
             if let topCard {
-                sentences.append(topCard.positionalInsight)
+                let master = HintPromptBuilder.classicalMasterName(for: topCard)
+                sentences.append("\(master): \(topCard.positionalInsight)")
             }
-            sentences.append("Ask yourself: how can you prioritize \(cue) while keeping your pieces coordinated and your king safe?")
+            if let origin = features.recommendedMoveOriginSquare, let kind = features.recommendedMovePieceKind {
+                sentences.append("How can your \(kind) on \(origin) best advance this plan?")
+            } else {
+                sentences.append("Which move best advances this plan while keeping your pieces coordinated?")
+            }
             return sentences.joined(separator: " ")
 
         case .reveal:
-            let san = context.analysis.bestMoveSAN
             var sentences: [String] = []
             if let evalNote {
                 sentences.append(evalNote)
             }
-            if let delta = features.move2DDelta {
-                if delta.isDefensiveRetreat {
-                    let attackers = delta.movingPieceUnderAttackBy.joined(separator: ", ")
-                    sentences.append("Play \(san) to move your attacked \(delta.pieceKind) on \(delta.originSquare) to safety on \(delta.destinationSquare) (escaping \(attackers)).")
-                } else if features.recommendedMoveIsCastling {
-                    sentences.append("\(san) tucks your king to safety and activates your rook.")
-                } else if let capture = features.recommendedMoveCaptures {
-                    sentences.append("\(san) moves your \(delta.pieceKind) from \(delta.originSquare) to \(delta.destinationSquare) and \(capture).")
-                } else if delta.mobilityAfter > delta.mobilityBefore {
-                    sentences.append("\(san) moves your \(delta.pieceKind) from \(delta.originSquare) to \(delta.destinationSquare), expanding its reach from \(delta.mobilityBefore) to \(delta.mobilityAfter) squares.")
-                } else {
-                    sentences.append("\(san) repositions your \(delta.pieceKind) from \(delta.originSquare) to \(delta.destinationSquare).")
-                }
-            } else if let summary = features.recommendedMoveSummary {
-                sentences.append("\(san) is the best move: \(summary).")
-            } else {
-                sentences.append("\(san) is the best move here.")
-            }
+            sentences.append(HintPromptBuilder.verifiedLevel3MoveLead(for: context))
 
             if let alt = context.alternativeComparison {
                 sentences.append("\(alt.summary).")
@@ -576,10 +555,16 @@ public enum EvaluationConflictGuard {
                     deltaParts.append("opens the \(delta.openedFiles.joined(separator: "/")) file")
                 }
                 if !deltaParts.isEmpty {
-                    sentences.append(deltaParts.joined(separator: ", ") + ".")
+                    let joined = deltaParts.joined(separator: ", ")
+                    let sentence = joined.hasPrefix("It ") ? joined : "It \(joined)"
+                    sentences.append(sentence + ".")
+                } else if let topCard {
+                    let master = HintPromptBuilder.classicalMasterName(for: topCard)
+                    sentences.append("\(master): \(topCard.positionalInsight)")
                 }
             } else if let topCard {
-                sentences.append(topCard.positionalInsight)
+                let master = HintPromptBuilder.classicalMasterName(for: topCard)
+                sentences.append("\(master): \(topCard.positionalInsight)")
             }
 
             if features.recommendedMoveGivesCheck {
@@ -593,55 +578,11 @@ public enum EvaluationConflictGuard {
                     sentences.append("Your \(newPin.pinnerPiece) on \(newPin.pinnerSquare) pins the opponent's \(newPin.pinnedPiece) on \(newPin.pinnedSquare) to the \(newPin.targetPiece) on \(newPin.targetSquare).")
                 }
             }
-
-            let followUpSteps = context.plainEnglishPV.count >= 2
-                ? Array(context.plainEnglishPV.dropFirst().prefix(2))
-                : Array(context.plainEnglishPV.prefix(2))
-            if !followUpSteps.isEmpty {
-                sentences.append("Expected follow-up: \(followUpSteps.joined(separator: "; ")).")
-            }
             return sentences.joined(separator: " ")
         }
     }
 
     // MARK: - Helpers
-
-    private static let minLevel1Words = 6
-    private static let maxLevel1Words = 18
-
-    private static func enforceLevel1Brevity(_ text: String, context: GroundedHintContext) -> String {
-        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let words = cleaned.split(whereSeparator: { $0.isWhitespace })
-        let sentences = splitSentences(cleaned)
-
-        let chosen: String
-        if sentences.count <= 1, words.count >= minLevel1Words, words.count <= maxLevel1Words, !cleaned.isEmpty {
-            chosen = cleaned
-        } else if let first = sentences.first {
-            let firstWords = first.split(whereSeparator: { $0.isWhitespace })
-            if firstWords.count >= minLevel1Words, firstWords.count <= maxLevel1Words {
-                chosen = first
-            } else {
-                chosen = cohesiveGroundedFallback(for: context)
-            }
-        } else {
-            chosen = cohesiveGroundedFallback(for: context)
-        }
-
-        return polishSentence(chosen)
-    }
-
-    private static func polishSentence(_ text: String) -> String {
-        var result = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let first = result.first else { return result }
-        if first.isLowercase {
-            result = first.uppercased() + result.dropFirst()
-        }
-        if let last = result.last, last != ".", last != "!", last != "?" {
-            result.append(".")
-        }
-        return result
-    }
 
     private static func splitSentences(_ text: String) -> [String] {
         var result: [String] = []
@@ -801,68 +742,88 @@ public enum EvaluationConflictGuard {
         return (white, black)
     }
 
-    /// Returns the exact set of squares grounded for the given hint level.
-    /// Before Level 3, empty destination squares of the recommended move are excluded so the LLM cannot leak them.
+    /// Returns ONLY the 2–6 active squares grounded for the given hint level (bystander squares like a1/h8 are excluded).
     public static func allowedSquares(for context: GroundedHintContext) -> Set<String> {
         guard let startPos = Position(fen: context.analysis.fen) else {
             return []
         }
-        var allowed = Set(startPos.pieces.map(\.square.notation))
+        var allowed = Set<String>()
 
+        func insertSquares(from strings: [String]) {
+            guard let sqRegex = try? NSRegularExpression(pattern: #"\b([a-h][1-8])\b"#, options: [.caseInsensitive]) else {
+                return
+            }
+            for str in strings {
+                let range = NSRange(str.startIndex..., in: str)
+                for match in sqRegex.matches(in: str, range: range) {
+                    if let sqRange = Range(match.range(at: 1), in: str) {
+                        allowed.insert(str[sqRange].lowercased())
+                    }
+                }
+            }
+        }
+
+        // 1. Focus piece origin
         if let origin = context.features.recommendedMoveOriginSquare {
             allowed.insert(origin)
+        }
+
+        // 2. Active threats & tactics
+        if let attackers = context.features.move2DDelta?.movingPieceUnderAttackBy {
+            insertSquares(from: attackers)
         }
         if let threat = context.opponentThreat {
             allowed.insert(threat.fromSquare)
             allowed.insert(threat.toSquare)
         }
-        allowed.formUnion(context.features.imbalances.whiteOutposts)
-        allowed.formUnion(context.features.imbalances.blackOutposts)
-        allowed.formUnion(context.features.imbalances.whiteBadBishops)
-        allowed.formUnion(context.features.imbalances.blackBadBishops)
+        for pin in context.features.pins {
+            allowed.insert(pin.pinnerSquare)
+            allowed.insert(pin.pinnedSquare)
+            allowed.insert(pin.targetSquare)
+        }
+        for hp in context.features.hangingPieces {
+            allowed.insert(hp.square)
+            insertSquares(from: hp.attackedBy)
+        }
 
+        // 3. Structural targets (central pawns & pawn breaks)
+        for central in ["d4", "e4", "d5", "e5"] {
+            if let piece = startPos.piece(at: Square(central)), piece.kind == .pawn {
+                allowed.insert(central)
+            }
+        }
         if let plan = context.features.positionalPlan {
-            for brk in plan.friendlyPawnBreaks {
+            for brk in plan.friendlyPawnBreaks.prefix(2) {
                 allowed.insert(brk.pawnSquare)
                 allowed.formUnion(brk.targetEnemyPawns)
             }
         }
+        if context.sideToMove == .white {
+            allowed.formUnion(context.features.imbalances.whiteBadBishops)
+        } else {
+            allowed.formUnion(context.features.imbalances.blackBadBishops)
+        }
 
+        // 4. Level 3 only: destination, targets, and alternative comparison squares
         if context.level == .reveal {
             if let dest = context.features.recommendedMoveDestinationSquare {
                 allowed.insert(dest)
             }
             allowed.formUnion(context.features.recommendedMoveControlledCentralSquares)
-            var extraTextToScan = context.plainEnglishPV
+            if let delta = context.features.move2DDelta {
+                allowed.formUnion(delta.newlyAttackedEnemySquares)
+                insertSquares(from: delta.newlyDefendedFriendlies)
+            }
+            if let newPin = context.features.recommendedMoveCreatesPin {
+                allowed.insert(newPin.pinnerSquare)
+                allowed.insert(newPin.pinnedSquare)
+                allowed.insert(newPin.targetSquare)
+            }
+            insertSquares(from: context.features.recommendedMoveForkTargets)
             if let alt = context.alternativeComparison {
-                extraTextToScan.append(alt.summary)
-                extraTextToScan.append(alt.alternativeSAN)
-                if let reply = alt.opponentReplySAN {
-                    extraTextToScan.append(reply)
-                }
-            }
-            if let sqRegex = try? NSRegularExpression(pattern: #"\b([a-h][1-8])\b"#, options: [.caseInsensitive]) {
-                for line in extraTextToScan {
-                    let range = NSRange(line.startIndex..., in: line)
-                    for match in sqRegex.matches(in: line, range: range) {
-                        if let sqRange = Range(match.range(at: 1), in: line) {
-                            allowed.insert(line[sqRange].lowercased())
-                        }
-                    }
-                }
-            }
-            var pvBoard = Board(position: startPos)
-            for uci in context.analysis.principalVariationUCI.prefix(6) {
-                guard let parsed = EngineLANParser.parse(move: uci, for: pvBoard.position.sideToMove, in: pvBoard.position),
-                      let executed = pvBoard.move(pieceAt: parsed.start, to: parsed.end)
-                else {
-                    break
-                }
-                if case .promotion = pvBoard.state, let promoted = parsed.promotedPiece {
-                    _ = pvBoard.completePromotion(of: executed, to: promoted.kind)
-                }
-                allowed.insert(parsed.start.notation)
-                allowed.insert(parsed.end.notation)
+                var altStrings = [alt.summary, alt.alternativeSAN]
+                if let reply = alt.opponentReplySAN { altStrings.append(reply) }
+                insertSquares(from: altStrings)
             }
         } else if let dest = context.features.recommendedMoveDestinationSquare,
                   dest != context.features.recommendedMoveOriginSquare,
@@ -900,13 +861,8 @@ public enum EvaluationConflictGuard {
             score += min(hits * 10, 30)
         }
 
-        let words = trimmed.split(whereSeparator: { $0.isWhitespace }).count
         let sentences = splitSentences(trimmed).count
         switch context.level {
-        case .nudge:
-            if sentences == 1 && (8...15).contains(words) {
-                score += 25
-            }
         case .idea:
             if (2...3).contains(sentences) && trimmed.hasSuffix("?") {
                 score += 25

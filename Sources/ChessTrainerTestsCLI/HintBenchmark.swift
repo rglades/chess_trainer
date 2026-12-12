@@ -12,13 +12,20 @@ struct BenchmarkCase {
 
 enum HintBenchmark {
     static let cases: [BenchmarkCase] = [
-        // 1-2: User's exact screenshot positions
+        // 1-3: User's exact screenshot positions
         BenchmarkCase(
             id: "alekhine_c7_break",
             category: "pawnBreak",
             description: "B02 Alekhine Defense (Black to move: c7-c5 break vs d4/e4 center)",
             fen: "rnbq1rk1/ppp1ppbp/3p1np1/8/3PP3/3B1N2/PPPBQPPP/RN2K2R b KQ - 0 7",
             expectedKeywords: ["pawn", "center", "c7", "d4"]
+        ),
+        BenchmarkCase(
+            id: "benoni_nd4_qa4_crisis",
+            category: "defensiveRetreat",
+            description: "A43 Old Benoni (White to move: Nd4 & Qa4 threatened by e5 & Bd7 -> Nb5)",
+            fen: "rn1qkb1r/pp1b1ppp/8/3pp3/Q2N4/2P5/PP2PPPP/RNB1KB1R w KQkq - 2 8",
+            expectedKeywords: ["d4", "a4", "knight", "queen", "d7", "e5"]
         ),
         BenchmarkCase(
             id: "qga_bd2_exposed",
@@ -225,8 +232,7 @@ enum HintBenchmark {
                 let plainPV = FeatureExtractor.describePrincipalVariation(fen: item.fen, pvUCI: analysis.principalVariationUCI)
 
                 var prior: [GraduatedHint] = []
-                let isFocusCase = (item.id == "alekhine_c7_break" || item.id == "qga_bd2_exposed")
-                if isFocusCase {
+                if quick || item.id == "alekhine_c7_break" || item.id == "benoni_nd4_qa4_crisis" || item.id == "qga_bd2_exposed" {
                     FileHandle.standardError.write(Data("\n=== \(item.id): \(item.description) (Best: \(analysis.bestMoveSAN)) ===\n".utf8))
                 }
 
@@ -259,7 +265,7 @@ enum HintBenchmark {
                         }
                     }
 
-                    if isFocusCase || !factual.isEmpty {
+                    if quick || item.id == "alekhine_c7_break" || item.id == "benoni_nd4_qa4_crisis" || item.id == "qga_bd2_exposed" || !factual.isEmpty {
                         FileHandle.standardError.write(Data("  L\(level.rawValue) [guard=\(hint.wasOverriddenByGuard)]: \(hint.text)\n".utf8))
                         if !factual.isEmpty {
                             FileHandle.standardError.write(Data("    VIOLATIONS: \(factual.joined(separator: "; "))\n".utf8))

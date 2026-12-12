@@ -161,17 +161,9 @@ final class ChessTrainerUITests: XCTestCase {
             flags.append("Unformatted markdown in hint")
         }
 
-        if level == 1 {
-            let sentences = trimmed.split(whereSeparator: { $0 == "." || $0 == "!" || $0 == "?" }).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-            if sentences.count > 2 {
-                score -= 15
-                flags.append("Level 1 too verbose (\(sentences.count) sentences)")
-            }
-        }
-
-        if level == 3 && trimmed.count < 25 {
+        if level == 2 && trimmed.count < 25 {
             score -= 25
-            flags.append("Level 3 explanation too short")
+            flags.append("Level 2 explanation too short")
         }
 
         if isFallback {
@@ -213,8 +205,7 @@ final class ChessTrainerUITests: XCTestCase {
         let hintLevelBadge = app.staticTexts["hintLevelBadge"]
         for level in 1...maxHintLevel {
             hintButton.tap()
-            let levelPrefix = "Level \(level):"
-            let badgePredicate = NSPredicate(format: "exists == true AND label BEGINSWITH %@", levelPrefix)
+            let badgePredicate = NSPredicate(format: "exists == true AND (label BEGINSWITH %@ OR label BEGINSWITH %@)", "Level \(level):", "L\(level):")
             let badgeExp = XCTNSPredicateExpectation(predicate: badgePredicate, object: hintLevelBadge)
             XCTAssertEqual(
                 XCTWaiter.wait(for: [badgeExp], timeout: 15.0),
@@ -311,7 +302,7 @@ final class ChessTrainerUITests: XCTestCase {
         // First half: play 6 moves with rotating hints on move 3 and move 6
         for moveNum in 1...6 {
             if moveNum % 3 == 0 {
-                let targetHintDepth = (moveNum == 3) ? ((level % 2 == 0) ? 2 : 1) : 3
+                let targetHintDepth = (moveNum == 3) ? ((level % 2 == 0) ? 2 : 1) : 2
                 exerciseHintsAndGrade(
                     app: app,
                     eloLevel: level,
@@ -329,10 +320,10 @@ final class ChessTrainerUITests: XCTestCase {
         startNewGame(app: app, level: level, color: color)
         recentMoves = []
 
-        // Continue 3 moves in the fresh game with a Hint 1->2->3 check on move 3
+        // Continue 3 moves in the fresh game with a Hint 1->2 check on move 3
         for moveNum in 1...3 {
             if moveNum == 3 {
-                exerciseHintsAndGrade(app: app, eloLevel: level, moveNumber: moveNum, maxHintLevel: 3)
+                exerciseHintsAndGrade(app: app, eloLevel: level, moveNumber: moveNum, maxHintLevel: 2)
             }
             if !playLegalMove(app: app, playerColor: color, moveIndex: moveNum + 10, recentMoves: &recentMoves) {
                 break
@@ -351,7 +342,7 @@ final class ChessTrainerUITests: XCTestCase {
         var recentMoves: [String] = []
         for moveNum in 1...18 {
             if moveNum % 3 == 0 {
-                let depth = ((moveNum / 3 - 1) % 3) + 1 // rotates 1, 2, 3
+                let depth = ((moveNum / 3 - 1) % 2) + 1 // rotates 1, 2
                 exerciseHintsAndGrade(
                     app: app,
                     eloLevel: 1,
@@ -393,7 +384,7 @@ final class ChessTrainerUITests: XCTestCase {
                     app: app,
                     eloLevel: 5,
                     moveNumber: moveNum,
-                    maxHintLevel: moveNum == 3 ? 2 : 3,
+                    maxHintLevel: moveNum == 3 ? 1 : 2,
                     testMinimizeToggle: true
                 )
             }
@@ -432,7 +423,7 @@ final class ChessTrainerUITests: XCTestCase {
         var recentMoves: [String] = []
         for moveNum in 1...25 {
             if moveNum % 3 == 0 {
-                let depth = ((moveNum / 3 - 1) % 3) + 1 // rotates 1, 2, 3
+                let depth = ((moveNum / 3 - 1) % 2) + 1 // rotates 1, 2
                 exerciseHintsAndGrade(
                     app: app,
                     eloLevel: 8,

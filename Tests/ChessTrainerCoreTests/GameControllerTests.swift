@@ -101,18 +101,15 @@ final class GameControllerTests: XCTestCase {
         XCTAssertNil(controller.currentHintLevel)
 
         await controller.requestNextHint()
-        XCTAssertEqual(controller.currentHintLevel, .nudge)
-        XCTAssertNil(controller.currentHint?.bestMoveSAN)
-
-        await controller.requestNextHint()
         XCTAssertEqual(controller.currentHintLevel, .idea)
         XCTAssertNil(controller.currentHint?.bestMoveSAN)
 
         await controller.requestNextHint()
         XCTAssertEqual(controller.currentHintLevel, .reveal)
         XCTAssertEqual(controller.currentHint?.bestMoveSAN, "Nf3")
+        XCTAssertFalse(controller.hasMoreHints)
 
-        // 1 depth-14 hint analysis + 1 depth-8 opponent threat probe reused across L1 -> L2 -> L3.
+        // 1 depth-14 hint analysis + 1 depth-8 opponent threat probe reused across L1 -> L2.
         let calls = await engine.analyzeCallCount
         XCTAssertEqual(calls, 2)
     }
@@ -150,17 +147,20 @@ final class GameControllerTests: XCTestCase {
             hintsEnabled: true,
             level1Enabled: false,
             level2Enabled: true,
-            level3Enabled: true,
             showBoardOverlays: false
         )
         prefs.save(to: defaults)
 
         let loaded = CoachingPreferences.load(from: defaults)
         XCTAssertEqual(loaded, prefs)
-        XCTAssertEqual(loaded.enabledHintLevels, [.idea, .reveal])
-        XCTAssertEqual(loaded.nextEnabledLevel(after: nil), .idea)
-        XCTAssertEqual(loaded.nextEnabledLevel(after: .idea), .reveal)
+        XCTAssertEqual(loaded.enabledHintLevels, [.reveal])
+        XCTAssertEqual(loaded.nextEnabledLevel(after: nil), .reveal)
         XCTAssertNil(loaded.nextEnabledLevel(after: .reveal))
+
+        // Verify legacy JSON with level3Enabled migrates cleanly.
+        let legacyJSON = #"{"hintsEnabled":true,"level1Enabled":false,"level2Enabled":true,"level3Enabled":true,"showBoardOverlays":true,"zenMode":false}"#.data(using: .utf8)!
+        let migrated = try! JSONDecoder().decode(CoachingPreferences.self, from: legacyJSON)
+        XCTAssertEqual(migrated.enabledHintLevels, [.idea, .reveal])
 
         let disabled = CoachingPreferences(hintsEnabled: false)
         XCTAssertTrue(disabled.enabledHintLevels.isEmpty)
@@ -183,7 +183,7 @@ final class GameControllerTests: XCTestCase {
 
         // Request Level 1 hint at ply 2 (after 1... e5)
         await controller.requestNextHint()
-        XCTAssertEqual(controller.currentHint?.level, .nudge)
+        XCTAssertEqual(controller.currentHint?.level, .idea)
         XCTAssertEqual(controller.moveRecords[1].hasSavedHints, true)
         XCTAssertEqual(controller.moveRecords[0].hasSavedHints, false)
 
@@ -201,7 +201,7 @@ final class GameControllerTests: XCTestCase {
         // Review ply 2 — saved hint appears (Wait: ply 2 == snapshots.count, so selectReviewPly(2) exits to live)
         controller.exitReviewMode()
         XCTAssertFalse(controller.isReviewingHistory)
-        XCTAssertEqual(controller.displayedHint?.level, .nudge)
+        XCTAssertEqual(controller.displayedHint?.level, .idea)
     }
 
     func testZenModeHidesHintsAndOverlaysAndPreservesPreferences() async throws {
@@ -217,7 +217,6 @@ final class GameControllerTests: XCTestCase {
                 hintsEnabled: true,
                 level1Enabled: true,
                 level2Enabled: false,
-                level3Enabled: true,
                 showBoardOverlays: true,
                 zenMode: false
             ),
