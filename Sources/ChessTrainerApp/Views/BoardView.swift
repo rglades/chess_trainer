@@ -24,6 +24,9 @@ struct BoardView: View {
         GeometryReader { geometry in
             let boardSize = min(geometry.size.width, geometry.size.height)
             let squareSize = boardSize / 8
+            let displayedBoard = controller.displayedBoard
+            let displayedPosition = displayedBoard.position
+            let activeOverlay = controller.activeBoardOverlay
 
             ZStack {
                 VStack(spacing: 0) {
@@ -31,14 +34,22 @@ struct BoardView: View {
                         HStack(spacing: 0) {
                             ForEach(displayedFiles, id: \.self) { file in
                                 let square = Square(file: file, rank: rankNumber)
-                                squareView(square: square, size: squareSize, rankNumber: rankNumber, file: file)
+                                squareView(
+                                    square: square,
+                                    size: squareSize,
+                                    rankNumber: rankNumber,
+                                    file: file,
+                                    displayedBoard: displayedBoard,
+                                    displayedPosition: displayedPosition,
+                                    activeOverlay: activeOverlay
+                                )
                             }
                         }
                     }
                 }
                 .frame(width: boardSize, height: boardSize)
                 .overlay {
-                    if let overlay = controller.activeBoardOverlay, !overlay.arrows.isEmpty {
+                    if let overlay = activeOverlay, !overlay.arrows.isEmpty {
                         hintArrowsOverlay(arrows: overlay.arrows, boardSize: boardSize, squareSize: squareSize)
                     }
                 }
@@ -66,14 +77,22 @@ struct BoardView: View {
     }
 
     @ViewBuilder
-    private func squareView(square: Square, size: CGFloat, rankNumber: Int, file: Square.File) -> some View {
+    private func squareView(
+        square: Square,
+        size: CGFloat,
+        rankNumber: Int,
+        file: Square.File,
+        displayedBoard: Board,
+        displayedPosition: Position,
+        activeOverlay: HintBoardOverlay?
+    ) -> some View {
         let isLight = (file.number + rankNumber) % 2 == 1
         let isSelected = !controller.isReviewingHistory && controller.selectedSquare == square
         let isLastMove = controller.displayedLastMove?.from == square || controller.displayedLastMove?.to == square
         let isLegalDest = !controller.isReviewingHistory && controller.legalDestinations.contains(square)
-        let piece = controller.displayedPosition.piece(at: square)
-        let isKingInCheck = isKingChecked(piece: piece)
-        let overlayHighlight = controller.activeBoardOverlay?.highlights.first(where: { $0.square == square.notation })
+        let piece = displayedPosition.piece(at: square)
+        let isKingInCheck = isKingChecked(piece: piece, in: displayedBoard)
+        let overlayHighlight = activeOverlay?.highlights.first(where: { $0.square == square.notation })
 
         ZStack {
             Rectangle()
@@ -159,9 +178,9 @@ struct BoardView: View {
         }
     }
 
-    private func isKingChecked(piece: Piece?) -> Bool {
+    private func isKingChecked(piece: Piece?, in displayedBoard: Board) -> Bool {
         guard let piece, piece.kind == .king else { return false }
-        switch controller.displayedBoard.state {
+        switch displayedBoard.state {
         case let .check(color), let .checkmate(color):
             return piece.color == color
         default:

@@ -193,9 +193,11 @@ public final class GameController {
         return idx < snapshots.count
     }
 
+    private static let startingBoard = Board(position: .standard)
+
     public var displayedBoard: Board {
         guard let ply = reviewPlyIndex else { return board }
-        if ply <= 0 { return Board(position: .standard) }
+        if ply <= 0 { return Self.startingBoard }
         let clamped = min(ply, snapshots.count)
         return snapshots[clamped - 1].board
     }
@@ -524,8 +526,11 @@ public final class GameController {
         defer { isGeneratingHint = false }
 
         do {
-            let fen = currentFEN
+            let expectedGeneration = stateGeneration
+            let positionSnapshot = board.position
+            let fen = FENParser.convert(position: positionSnapshot)
             let livePly = snapshots.count
+            let openingSnapshot = currentOpening
             let analysis: EngineAnalysis
             let features: PositionFeatures
             let opponentThreat: OpponentThreat?
@@ -540,25 +545,30 @@ public final class GameController {
                 alternativeComparison = cachedAlternativeComparison
             } else {
                 analysis = try await engine.analyzeMultiPV(fen: fen, depth: 14, moveTimeMs: 800, multiPV: 3)
+                guard stateGeneration == expectedGeneration, !isReviewingHistory, shouldShowHintsUI else { return }
+
                 features = FeatureExtractor.extract(
-                    position: board.position,
+                    position: positionSnapshot,
                     recommendedMoveSAN: analysis.bestMoveSAN,
-                    opening: currentOpening,
+                    opening: openingSnapshot,
                     candidateLines: analysis.candidateLines
                 )
-                opponentThreat = await probeOpponentThreat(for: board.position, baselineEval: analysis.evaluation)
+                opponentThreat = await probeOpponentThreat(for: positionSnapshot, baselineEval: analysis.evaluation)
+                guard stateGeneration == expectedGeneration, !isReviewingHistory, shouldShowHintsUI else { return }
+
                 plainEnglishPV = FeatureExtractor.describePrincipalVariation(
                     fen: fen,
                     pvUCI: analysis.principalVariationUCI
                 )
                 if features.move2DDelta?.isDefensiveRetreat == true {
                     alternativeComparison = await probeAlternativeComparison(
-                        for: board.position,
+                        for: positionSnapshot,
                         bestMoveSAN: analysis.bestMoveSAN,
                         bestEval: analysis.evaluation
-                    ) ?? Self.multiPVAlternativeComparison(from: analysis, sideToMove: board.position.sideToMove)
+                    ) ?? Self.multiPVAlternativeComparison(from: analysis, sideToMove: positionSnapshot.sideToMove)
+                    guard stateGeneration == expectedGeneration, !isReviewingHistory, shouldShowHintsUI else { return }
                 } else {
-                    alternativeComparison = Self.multiPVAlternativeComparison(from: analysis, sideToMove: board.position.sideToMove)
+                    alternativeComparison = Self.multiPVAlternativeComparison(from: analysis, sideToMove: positionSnapshot.sideToMove)
                 }
                 cachedAnalysisFEN = fen
                 cachedAnalysis = analysis
@@ -571,7 +581,7 @@ public final class GameController {
             let context = GroundedHintContext(
                 analysis: analysis,
                 features: features,
-                sideToMove: board.position.sideToMove,
+                sideToMove: positionSnapshot.sideToMove,
                 level: targetLevel,
                 priorHints: currentTurnHints,
                 opponentThreat: opponentThreat,
@@ -579,6 +589,8 @@ public final class GameController {
                 alternativeComparison: alternativeComparison
             )
             let hint = try await hintService.generateHint(context: context)
+            guard stateGeneration == expectedGeneration, !isReviewingHistory, shouldShowHintsUI else { return }
+
             currentTurnHints.append(hint)
             hintsByPly[livePly, default: []].append(hint)
             syncMoveRecords()
@@ -648,7 +660,13 @@ public final class GameController {
     }
 
     private func probeOpponentThreat(for position: Position, baselineEval: EngineEvaluation) async -> OpponentThreat? {
-        if case .check = board.state { return nil }
+        let probeBoard = Board(position: position)
+        switch probeBoard.state {
+        case .check, .checkmate:
+            return nil
+        default:
+            break
+        }
         let parts = FENParser.convert(position: position).split(separator: " ").map(String.init)
         guard parts.count >= 4 else { return nil }
         var nullParts = parts
@@ -666,7 +684,10 @@ public final class GameController {
 
         let captured = nullPos.piece(at: parsed.end)
         var testBoard = Board(position: nullPos)
-        guard let executed = testBoard.move(pieceAt: parsed.start, to: parsed.end) else { return nil }
+        guard var executed = testBoard.move(pieceAt: parsed.start, to: parsed.end) else { return nil }
+        if case .promotion = testBoard.state, let promoted = parsed.promotedPiece {
+            executed = testBoard.completePromotion(of: executed, to: promoted.kind)
+        }
         let givesCheck: Bool = switch testBoard.state {
         case .check, .checkmate: true
         default: false

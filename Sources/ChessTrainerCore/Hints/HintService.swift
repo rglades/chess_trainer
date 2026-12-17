@@ -230,6 +230,9 @@ public final class FoundationModelsHintService: HintExplaining, @unchecked Senda
                 bestScore = score
                 bestText = candidate
             }
+            if score >= 60 {
+                break
+            }
         }
 
         // If neither draft passed the guard cleanly, run one targeted correction pass on a fresh session.
@@ -294,13 +297,18 @@ public final class FoundationModelsHintService: HintExplaining, @unchecked Senda
         context: GroundedHintContext
     ) async -> GraduatedHint {
         do {
-            let candidate = try await generateBestDraft(
+            let session = LanguageModelSession(
                 model: model,
-                instructions: instructions,
-                prompt: prompt,
-                context: context,
-                structured: false
+                tools: [],
+                instructions: instructions
             )
+            let options = GenerationOptions(
+                samplingMode: nil,
+                temperature: 0.2,
+                maximumResponseTokens: maxResponseTokens(for: context.level)
+            )
+            let rawCandidate = try await session.respond(to: prompt, options: options).content
+            let candidate = assembleHybridHint(llmPart: rawCandidate, context: context)
             return EvaluationConflictGuard.validate(
                 explanation: candidate,
                 context: context

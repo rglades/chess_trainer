@@ -179,7 +179,7 @@ public enum FeatureExtractor {
                     } else {
                         strategicMoveEffects.append("unmasks your \(newPin.pinnerPiece) on \(newPin.pinnerSquare) to pin the opponent's \(newPin.pinnedPiece) on \(newPin.pinnedSquare) to the \(newPin.targetPiece) on \(newPin.targetSquare)")
                     }
-                    moveTriggeredCards.append("tactical_absolute_or_relative_pin")
+                    moveTriggeredCards.append("prophylaxis_and_restraint")
                 }
 
                 let preEnemyPinsCount = pins.filter { $0.pinnerColor == enemyLabel }.count
@@ -187,7 +187,7 @@ public enum FeatureExtractor {
                 if preEnemyPinsCount > 0 && postEnemyPinsCount < preEnemyPinsCount {
                     recBreaksPin = true
                     strategicMoveEffects.append("relieves an enemy pin")
-                    moveTriggeredCards.append("tactical_breaking_enemy_pin")
+                    moveTriggeredCards.append("prophylaxis_and_restraint")
                 }
 
                 // Outpost occupation
@@ -540,7 +540,6 @@ public enum FeatureExtractor {
             else {
                 break
             }
-            let captured = board.position.piece(at: parsed.end)
             guard var executed = board.move(pieceAt: parsed.start, to: parsed.end) else {
                 break
             }
@@ -551,7 +550,7 @@ public enum FeatureExtractor {
             let kindName = movingPiece.kind.description.lowercased()
             if case .castle = executed.result {
                 steps.append("\(moverLabel) plays \(executed.san) (castles king \(parsed.start.notation)->\(parsed.end.notation))")
-            } else if let cap = captured {
+            } else if case let .capture(cap) = executed.result {
                 steps.append("\(moverLabel) plays \(executed.san) (\(kindName) \(parsed.start.notation) captures \(cap.kind.description.lowercased()) on \(parsed.end.notation))")
             } else {
                 steps.append("\(moverLabel) plays \(executed.san) (\(kindName) \(parsed.start.notation)->\(parsed.end.notation))")
@@ -1070,7 +1069,7 @@ public enum FeatureExtractor {
             matched.append("tactical_absolute_or_relative_pin")
         }
         if pins.contains(where: { $0.pinnerColor == enemyLabel }) {
-            matched.append("tactical_breaking_enemy_pin")
+            matched.append("tactical_absolute_or_relative_pin")
         }
         if hasXRayAlignment(for: sideColor, in: position) {
             matched.append("tactical_discovered_attack_and_xray")
@@ -1081,7 +1080,7 @@ public enum FeatureExtractor {
             matched.append("tactical_back_rank_weakness")
         }
         if hasOverloadedEnemyDefender(sideColor: sideColor, in: position, ownAttacks: ownAttacks, enemyAttacks: enemyAttacks) {
-            matched.append("tactical_overloaded_defender")
+            matched.append("principle_of_two_weaknesses")
         }
 
         // 2. King safety & attacking play
@@ -1131,7 +1130,7 @@ public enum FeatureExtractor {
                 matched.append("opening_punish_delayed_development")
             }
             if hasCentralPawnTension(in: position) {
-                matched.append("opening_central_tension")
+                matched.append("seizing_the_initiative")
             } else {
                 matched.append("opening_central_occupation")
             }
@@ -1193,7 +1192,7 @@ public enum FeatureExtractor {
             }
         }
         if hasQueenBishopBattery(for: sideColor, in: postPosition ?? position) {
-            matched.append("queen_and_bishop_battery")
+            matched.append("attacking_piece_ratio")
         }
 
         // 6. Pawn structure
@@ -1850,7 +1849,7 @@ public enum FeatureExtractor {
                 // Check if this pawn advance is legal right now (if it's this color's turn, use Move; otherwise check empty path).
                 let isPlayableNow: Bool
                 if position.sideToMove == color {
-                    isPlayableNow = Move(san: breakSq.notation, position: position) != nil
+                    isPlayableNow = Move(san: breakSq.notation, position: position)?.start == pawn.square
                 } else if targetRank == r + dir {
                     isPlayableNow = position.piece(at: breakSq) == nil
                 } else {
