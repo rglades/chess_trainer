@@ -1,6 +1,6 @@
 <div align="center">
 
-# ♟️ Chess Trainer
+# Chess Trainer
 
 ### *Stockfish calculates the truth. Classical chess masters & on-device AI teach you how to see it.*
 
@@ -18,7 +18,7 @@
 
 ---
 
-## ✨ What Makes Chess Trainer Different
+## What Makes Chess Trainer Different
 
 Most chess apps either throw a bare `+1.42` eval number at you or lock AI explanations behind a cloud subscription. **Chess Trainer** runs **100% locally on your iPhone or Mac** and pairs Stockfish's precision with a deterministic 2D verification layer so the on-device AI teaches real chess without hallucinating impossible moves.
 
@@ -26,14 +26,14 @@ Most chess apps either throw a bare `+1.42` eval number at you or lock AI explan
 <tr>
 <td width="50%" valign="top">
 
-### 🧠 2-Level Graduated Coaching
+### 2-Level Graduated Coaching
 - **Level 1 — Positional**: Gives a verified 1-sentence board diagnosis, a concise classical strategic principle, and a Socratic candidate-move question—*without* leaking the move or destination square.
 - **Level 2 — Reveal**: Draws the best move arrow on the board and explains **why** it works (threats resolved, targets attacked, friendly pieces defended, and why a tempting alternative falls short).
 
 </td>
 <td width="50%" valign="top">
 
-### 🎯 Visual Board Overlays
+### Visual Board Overlays
 - **Focus Piece Highlight (Cyan)**: Points your eye to the key piece without spoiling its destination.
 - **Threat Highlight (Red)**: Flags pieces under direct attack.
 - **Imbalance Targets (Orange)**: Highlights key enemy targets and central squares.
@@ -44,7 +44,7 @@ Most chess apps either throw a bare `+1.42` eval number at you or lock AI explan
 <tr>
 <td width="50%" valign="top">
 
-### 📚 Grounded in Classical Chess Theory
+### Grounded in Classical Chess Theory
 Every positional hint draws exclusively from five timeless public-domain chess classics:
 - **José Raúl Capablanca** — *Chess Fundamentals*
 - **Aron Nimzowitsch** — *My System*
@@ -55,7 +55,7 @@ Every positional hint draws exclusively from five timeless public-domain chess c
 </td>
 <td width="50%" valign="top">
 
-### 🕹️ Built for Focused Practice
+### Built for Focused Practice
 - **Full-Width Edge-to-Edge Board**: Maximized portrait chessboard on iPhone with customizable board themes & piece styles.
 - **8 Elo Presets + Custom UCI**: From beginner (`~800 Elo`) up to master (`~3000 Elo`), plus custom `UCI_Elo` (1320–3190) and `Skill Level` (0–20).
 - **Interactive Move History Review**: Tap any earlier move to inspect the board and replay the exact hints you requested on that turn.
@@ -67,7 +67,7 @@ Every positional hint draws exclusively from five timeless public-domain chess c
 
 ---
 
-## 📸 App Preview
+## App Preview
 
 <table>
   <tr>
@@ -92,8 +92,7 @@ Every positional hint draws exclusively from five timeless public-domain chess c
 
 ---
 
-<a id="how-the-ai-coach-works"></a>
-## 🔬 How the AI Coach Works
+## How the AI Coach Works
 
 Small on-device models (~3B parameters) are great at natural language, but struggle with raw 2D chess geometry. Chess Trainer solves this with a **True Hybrid Grounding Pipeline**:
 
@@ -115,21 +114,19 @@ flowchart LR
 
 ---
 
-<a id="local-first-privacy"></a>
-## 🔒 Local-First Privacy
+## Local-First Privacy
 
 | Mode | How It Runs | Internet Required? |
 | :--- | :--- | :---: |
-| **Apple Foundation Models** *(Default)* | On-device via Apple Intelligence (`SystemLanguageModel`) | ❌ Offline |
-| **Local OpenAI-Compatible** *(Optional)* | Connect over Wi-Fi/localhost to **Ollama** (`:11434/v1`) or **LM Studio** (`:1234/v1`) | ❌ Local Network Only |
+| **Apple Foundation Models** *(Default)* | On-device via Apple Intelligence (`SystemLanguageModel`) | No (Offline) |
+| **Local OpenAI-Compatible** *(Optional)* | Connect over Wi-Fi/localhost to **Ollama** (`:11434/v1`) or **LM Studio** (`:1234/v1`) | No (Local Network Only) |
 | **Copy AI Coaching Prompt** *(Optional)* | Copies a grounded coaching prompt to your clipboard for any chatbot you choose | User-Initiated |
 
 No analytics, no accounts, no cloud API keys stored in the app.
 
 ---
 
-<a id="architecture"></a>
-## 🏗️ Architecture
+## Architecture
 
 ```text
 Sources/
@@ -146,8 +143,7 @@ Sources/
 
 ---
 
-<a id="quick-start"></a>
-## 🚀 Quick Start
+## Quick Start
 
 ### Prerequisites
 - **Xcode 26+** on macOS (for iOS 26+ / macOS 26+ builds and Apple Foundation Models)
@@ -177,7 +173,7 @@ Open `ChessTrainer.xcodeproj` (or `Package.swift`) in **Xcode 26+**, select your
 
 ---
 
-## 🎛️ Customization
+## Customization
 
 - **Board Themes**: Classic Green, Warm Wood, Ocean Teal, Slate Blue, Obsidian, and more.
 - **Piece Styles**: Classic, Outlined, Modern Badge, Minimalist, Ivory & Ebony, Royal Gold, Neon Glow, Wooden Tokens, Bold High-Contrast.
