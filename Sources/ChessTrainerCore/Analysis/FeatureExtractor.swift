@@ -1937,8 +1937,14 @@ public enum FeatureExtractor {
             centerControlSummary = "Black holds a broad pawn center on \(blackCentralPawns.joined(separator: " and "))."
         } else if !whiteCentralPawns.isEmpty || !blackCentralPawns.isEmpty {
             var pieces: [String] = []
-            if !whiteCentralPawns.isEmpty { pieces.append("White pawn(s) on \(whiteCentralPawns.joined(separator: ", "))") }
-            if !blackCentralPawns.isEmpty { pieces.append("Black pawn(s) on \(blackCentralPawns.joined(separator: ", "))") }
+            if !whiteCentralPawns.isEmpty {
+                let label = whiteCentralPawns.count == 1 ? "White pawn" : "White pawns"
+                pieces.append("\(label) on \(whiteCentralPawns.joined(separator: " and "))")
+            }
+            if !blackCentralPawns.isEmpty {
+                let label = blackCentralPawns.count == 1 ? "Black pawn" : "Black pawns"
+                pieces.append("\(label) on \(blackCentralPawns.joined(separator: " and "))")
+            }
             centerControlSummary = "Central pawn presence: \(pieces.joined(separator: "; "))."
         } else {
             centerControlSummary = "Open center with pieces contesting key squares."
