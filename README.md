@@ -78,7 +78,7 @@ Every positional hint draws exclusively from five timeless public-domain chess c
       <sub><b>Level 1: Positional</b> — Board diagnosis, focus square highlight, and guiding question</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/screenshots/level2-reveal.jpg" width="320" alt="Level 2 Reveal with Move Arrow" /><br/>
+      <img src="docs/screenshots/level2-reveal-re1.jpg" width="320" alt="Level 2 Reveal with Move Arrow" /><br/>
       <sub><b>Level 2: Reveal</b> — Best move arrow (Re1) and grounded explanation</sub>
     </td>
   </tr>
