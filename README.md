@@ -4,7 +4,7 @@
 
 ### *Stockfish calculates the truth. Classical chess masters & on-device AI teach you how to see it.*
 
-[![Platforms](https://img.shields.io/badge/Platforms-iOS%2026%2B%20%7C%20macOS%2026%2B-0A84FF?style=for-the-badge&logo=apple&logoColor=white)](#quick-start)
+[![Platforms](https://img.shields.io/badge/Platforms-iOS%2026%2B%20%7C%20macOS%2026%2B-0A84FF?style=for-the-badge&logo=apple&logoColor=white)](#availability)
 [![Swift](https://img.shields.io/badge/Swift-6.0-F05138?style=for-the-badge&logo=swift&logoColor=white)](#architecture)
 [![Engine](https://img.shields.io/badge/Engine-Stockfish%2017%20NNUE-2EA44F?style=for-the-badge)](#architecture)
 [![AI](https://img.shields.io/badge/Coaching-Apple%20Foundation%20Models-8E44AD?style=for-the-badge&logo=apple&logoColor=white)](#how-the-ai-coach-works)
@@ -78,7 +78,7 @@ Every positional hint draws exclusively from five timeless public-domain chess c
       <sub><b>Level 1: Positional</b> — Board diagnosis, focus square highlight, and guiding question</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/screenshots/level2-reveal.jpg" width="320" alt="Level 2 Reveal with Move Arrow" /><br/>
+      <img src="docs/screenshots/level2-reveal-re1.jpg" width="320" alt="Level 2 Reveal with Move Arrow" /><br/>
       <sub><b>Level 2: Reveal</b> — Best move arrow (Re1) and grounded explanation</sub>
     </td>
   </tr>
@@ -156,38 +156,6 @@ Sources/
 
 ---
 
-## Quick Start
+## Availability
 
-### Prerequisites
-- **Xcode 26+** on macOS (for iOS 26+ / macOS 26+ builds and Apple Foundation Models)
-- **Swift 6** toolchain
-
-### 1. Download Stockfish 17 NNUE Weights
-The NNUE neural network weights are gitignored to keep the repository lightweight:
-```bash
-bash scripts/download_nnue.sh
-```
-
-### 2. Run Unit Tests & Live Stockfish/AI Verification
-```bash
-# Run SwiftPM unit tests (47 tests covering engine, openings, features, guard, preferences)
-swift test
-
-# Run the CLI integration suite (Stockfish + live Apple Foundation Models)
-swift run ChessTrainerTestsCLI
-
-# Run the live on-device coaching benchmark (10-position quick or 25-position full)
-swift run ChessTrainerTestsCLI --benchmark-quick
-swift run ChessTrainerTestsCLI --benchmark
-```
-
-### 3. Build & Run on iPhone or Mac
-Open `ChessTrainer.xcodeproj` (or `Package.swift`) in **Xcode 26+**, select your iPhone or Mac target, and press **⌘R**.
-
----
-
-## Customization
-
-- **Board Themes**: Classic Green, Warm Wood, Ocean Teal, Slate Blue, Obsidian, and more.
-- **Piece Styles**: Classic, Outlined, Modern Badge, Minimalist, Ivory & Ebony, Royal Gold, Neon Glow, Wooden Tokens, Bold High-Contrast.
-- **Coaching Controls**: Toggle hints on/off globally, enable/disable Level 1 or Level 2 individually, toggle board arrows/highlights, or switch on **Zen Mode** from the `•••` menu.
+**Chess Trainer is coming soon to iOS.** Stay tuned for TestFlight and App Store release updates.
