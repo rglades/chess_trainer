@@ -69,21 +69,34 @@ Every positional hint draws exclusively from five timeless public-domain chess c
 
 ## App Preview
 
+### Graduated 2-Level Coaching (Same Position)
+
 <table>
   <tr>
-    <td align="center" width="25%">
-      <img src="docs/screenshots/level2-reveal.jpg" alt="Level 2 Reveal with Move Arrow" /><br/>
-      <sub><b>Grounded Reveal &amp; Pin Explanation</b></sub>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/level1-positional.jpg" width="320" alt="Level 1 Positional Hint with Focus Highlight" /><br/>
+      <sub><b>Level 1: Positional</b> — Board diagnosis, focus square highlight, and guiding question</sub>
     </td>
-    <td align="center" width="25%">
+    <td align="center" width="50%">
+      <img src="docs/screenshots/level2-reveal.jpg" width="320" alt="Level 2 Reveal with Move Arrow" /><br/>
+      <sub><b>Level 2: Reveal</b> — Best move arrow (Re1) and grounded explanation</sub>
+    </td>
+  </tr>
+</table>
+
+### Practice, Strength & Local AI Controls
+
+<table>
+  <tr>
+    <td align="center" width="33%">
       <img src="docs/screenshots/move-history-eval.jpg" alt="Full-Width Board, Eval Bar, and Move History" /><br/>
       <sub><b>Eval Bar &amp; Saved Hint History</b></sub>
     </td>
-    <td align="center" width="25%">
+    <td align="center" width="33%">
       <img src="docs/screenshots/new-game-elo.jpg" alt="8-Level Stockfish Elo Selector" /><br/>
       <sub><b>8 Stockfish Strength Presets</b></sub>
     </td>
-    <td align="center" width="25%">
+    <td align="center" width="33%">
       <img src="docs/screenshots/settings-coaching-ai.jpg" alt="Coaching, Zen Mode, and Local AI Settings" /><br/>
       <sub><b>Zen Mode &amp; 100% Local AI</b></sub>
     </td>
