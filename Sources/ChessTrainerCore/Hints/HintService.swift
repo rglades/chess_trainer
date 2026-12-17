@@ -99,6 +99,7 @@ public final class FoundationModelsHintService: HintExplaining, @unchecked Senda
                 context: context
             )
         } catch {
+            #if compiler(>=6.4)
             if #available(iOS 27.0, macOS 27.0, *), error is LanguageModelError {
                 return await fallbackPlainOrDeterministic(
                     model: model,
@@ -107,6 +108,7 @@ public final class FoundationModelsHintService: HintExplaining, @unchecked Senda
                     context: context
                 )
             }
+            #endif
             if error.localizedDescription.localizedCaseInsensitiveContains("capability") {
                 return await fallbackPlainOrDeterministic(
                     model: model,
@@ -142,10 +144,12 @@ public final class FoundationModelsHintService: HintExplaining, @unchecked Senda
             let session = LanguageModelSession(model: model)
             let response = try await session.respond(to: "Reply with exactly: Connected!")
             let text = response.content.trimmingCharacters(in: .whitespacesAndNewlines)
+            #if compiler(>=6.4)
             if #available(iOS 27.0, macOS 27.0, *) {
                 let variantLabel = SystemLanguageModel.default.variant.displayName
                 return .success("Apple On-Device Foundation Models (\(variantLabel)): \(text)")
             }
+            #endif
             return .success("Apple On-Device Foundation Models: \(text)")
         } catch {
             return .failure(NSError(
@@ -217,7 +221,6 @@ public final class FoundationModelsHintService: HintExplaining, @unchecked Senda
                 )
             } else {
                 let options = GenerationOptions(
-                    samplingMode: nil,
                     temperature: temp,
                     maximumResponseTokens: maxResponseTokens(for: context.level)
                 )
@@ -255,7 +258,6 @@ public final class FoundationModelsHintService: HintExplaining, @unchecked Senda
                 )
             } else {
                 let options = GenerationOptions(
-                    samplingMode: nil,
                     temperature: 0.2,
                     maximumResponseTokens: maxResponseTokens(for: context.level)
                 )
@@ -303,7 +305,6 @@ public final class FoundationModelsHintService: HintExplaining, @unchecked Senda
                 instructions: instructions
             )
             let options = GenerationOptions(
-                samplingMode: nil,
                 temperature: 0.2,
                 maximumResponseTokens: maxResponseTokens(for: context.level)
             )
@@ -334,11 +335,11 @@ public final class FoundationModelsHintService: HintExplaining, @unchecked Senda
     ) async throws -> String {
         let maxTokens = maxResponseTokens(for: level)
         let options = GenerationOptions(
-            samplingMode: nil,
             temperature: temperature,
             maximumResponseTokens: maxTokens
         )
 
+        #if compiler(>=6.4)
         if #available(iOS 27.0, macOS 27.0, *) {
             let supportsGuided = model.capabilities.contains(.guidedGeneration)
             let supportsReasoning = model.capabilities.contains(.reasoning)
@@ -368,6 +369,7 @@ public final class FoundationModelsHintService: HintExplaining, @unchecked Senda
                 }
             }
         }
+        #endif
 
         switch level {
         case .idea:
