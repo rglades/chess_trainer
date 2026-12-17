@@ -4,6 +4,7 @@ import SwiftUI
 
 struct BoardView: View {
     let controller: GameController
+    var isEdgeToEdge: Bool = false
 
     private let files = Square.File.allCases
     private let selectedHighlight = Color.yellow.opacity(0.55)
@@ -41,10 +42,10 @@ struct BoardView: View {
                         hintArrowsOverlay(arrows: overlay.arrows, boardSize: boardSize, squareSize: squareSize)
                     }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .clipShape(RoundedRectangle(cornerRadius: isEdgeToEdge ? 0 : 6))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 6)
-                        .stroke(Color.primary.opacity(0.15), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: isEdgeToEdge ? 0 : 6)
+                        .stroke(Color.primary.opacity(isEdgeToEdge ? 0 : 0.15), lineWidth: 1)
                 )
 
                 if controller.pendingPromotion != nil {

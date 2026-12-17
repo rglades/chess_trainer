@@ -26,10 +26,10 @@ struct ContentView: View {
                     }
                     .padding(16)
                 } else {
-                    VStack(spacing: 10) {
-                        BoardView(controller: controller)
-                            .frame(maxWidth: .infinity)
-                            .padding(.horizontal, 2)
+                    let boardSide = min(geometry.size.width, geometry.size.height * 0.56)
+                    VStack(spacing: 6) {
+                        BoardView(controller: controller, isEdgeToEdge: true)
+                            .frame(width: boardSide, height: boardSide)
 
                         MoveHistoryView(
                             controller: controller,
@@ -37,11 +37,11 @@ struct ContentView: View {
                             showNewGame: $showNewGame,
                             isWideLayout: false
                         )
-                            .padding(.horizontal, 14)
-                            .padding(.bottom, 8)
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, 6)
                             .frame(maxHeight: .infinity)
                     }
-                    .padding(.top, 4)
+                    .padding(.top, 2)
                 }
             }
         }

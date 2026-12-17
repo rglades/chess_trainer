@@ -556,9 +556,9 @@ public final class GameController {
                         for: board.position,
                         bestMoveSAN: analysis.bestMoveSAN,
                         bestEval: analysis.evaluation
-                    )
+                    ) ?? Self.multiPVAlternativeComparison(from: analysis, sideToMove: board.position.sideToMove)
                 } else {
-                    alternativeComparison = nil
+                    alternativeComparison = Self.multiPVAlternativeComparison(from: analysis, sideToMove: board.position.sideToMove)
                 }
                 cachedAnalysisFEN = fen
                 cachedAnalysis = analysis
@@ -894,5 +894,34 @@ public final class GameController {
             isGameOver = false
             statusMessage = "Choose promotion piece"
         }
+    }
+
+    private static func multiPVAlternativeComparison(
+        from analysis: EngineAnalysis,
+        sideToMove: Piece.Color
+    ) -> AlternativeComparison? {
+        guard analysis.candidateLines.count >= 2 else { return nil }
+        let best = analysis.candidateLines[0]
+        let second = analysis.candidateLines[1]
+        guard second.firstMoveSAN != best.firstMoveSAN else { return nil }
+
+        let bestCP = best.evaluation.centipawnEquivalent(for: sideToMove)
+        let secondCP = second.evaluation.centipawnEquivalent(for: sideToMove)
+        let drop = bestCP - secondCP
+        guard drop >= 60 else { return nil }
+
+        let replySAN = second.pvSAN.count >= 2 ? second.pvSAN[1] : nil
+        let summary: String
+        if let replySAN {
+            summary = "Playing \(second.firstMoveSAN) instead is noticeably weaker because the opponent can reply \(replySAN)"
+        } else {
+            summary = "Playing \(second.firstMoveSAN) instead gives up a clear edge compared to \(best.firstMoveSAN)"
+        }
+        return AlternativeComparison(
+            alternativeSAN: second.firstMoveSAN,
+            opponentReplySAN: replySAN,
+            evalDropCP: drop,
+            summary: summary
+        )
     }
 }

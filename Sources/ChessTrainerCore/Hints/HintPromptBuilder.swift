@@ -237,28 +237,91 @@ public enum HintPromptBuilder {
         return "Play \(san) as the strongest move here."
     }
 
+    /// Position-specific Socratic thinking question grounded in the real trade-off on the board.
+    public static func verifiedTeachingQuestion(for context: GroundedHintContext) -> String {
+        let features = context.features
+        let pieceKind = features.recommendedMovePieceKind ?? "piece"
+        let origin = features.recommendedMoveOriginSquare
+
+        if let delta = features.move2DDelta, delta.isDefensiveRetreat, !delta.movingPieceUnderAttackBy.isEmpty {
+            if let threat = context.opponentThreat, threat.toSquare != delta.originSquare {
+                return "Which square gets your \(delta.pieceKind) on \(delta.originSquare) out of danger while also helping answer the threat on \(threat.toSquare)?"
+            }
+            return "Which safe square lets your \(delta.pieceKind) on \(delta.originSquare) escape the attack while staying active?"
+        }
+
+        if let threat = context.opponentThreat {
+            if let origin {
+                return "How can your \(pieceKind) on \(origin) neutralize the threat on \(threat.toSquare) without creating a new weakness?"
+            }
+            return "What is the cleanest way to answer the threat on \(threat.toSquare) while keeping your pieces coordinated?"
+        }
+
+        if let origin,
+           let plan = features.positionalPlan,
+           let dest = features.recommendedMoveDestinationSquare,
+           plan.friendlyPawnBreaks.contains(where: { $0.pawnSquare == origin && $0.breakSquare == dest })
+        {
+            return "How can your pawn on \(origin) strike at the opponent's center before their pieces consolidate?"
+        }
+
+        if features.recommendedMoveIsCastling, let origin {
+            return "Before central lines open up, how should you shelter your king on \(origin) and bring your rook into play?"
+        }
+
+        if let firstPin = features.pins.first {
+            if firstPin.pinnerColor == features.sideToMove {
+                return "Since the \(firstPin.pinnedPiece) on \(firstPin.pinnedSquare) is tied down by your pin, how can you add pressure or exploit it?"
+            }
+            return "How can you break or neutralize the pin on your \(firstPin.pinnedPiece) on \(firstPin.pinnedSquare)?"
+        }
+
+        if let enemyHanging = features.hangingPieces.first(where: { $0.color != features.sideToMove }) {
+            return "The opponent's \(enemyHanging.pieceName) on \(enemyHanging.square) is undefended—which piece can target or win it right now?"
+        }
+
+        if let ownHanging = features.hangingPieces.first(where: { $0.color == features.sideToMove }) {
+            if let origin, origin != ownHanging.square {
+                return "Your \(ownHanging.pieceName) on \(ownHanging.square) is undefended—how can your \(pieceKind) on \(origin) help defend or counter-attack?"
+            }
+            return "Your \(ownHanging.pieceName) on \(ownHanging.square) is undefended—how can you protect it without losing piece activity?"
+        }
+
+        if let origin, (origin.hasSuffix("1") || origin.hasSuffix("8")), pieceKind != "king", pieceKind != "rook" {
+            return "Your \(pieceKind) on \(origin) is still on its starting square—which central squares should it fight for next?"
+        }
+
+        if let origin {
+            return "Look at your \(pieceKind) on \(origin)—where can it exert more pressure on the center or enemy targets?"
+        }
+        return "Which of your pieces is doing the least right now, and how can you improve it?"
+    }
+
     /// Compact system instructions tailored for Apple's ~3B on-device model to focus on coaching mindset.
     public static func compactOnDeviceInstructions(for level: HintLevel) -> String {
         switch level {
         case .idea:
             return """
-            You are a classical chess coach (Capablanca, Nimzowitsch, Lasker, Steinitz).
-            The verified board situation is ALREADY written as Sentence 1—do NOT repeat it or describe new squares.
-            Your ONLY job: write 1 short sentence (10 to 18 words) stating the classical strategic principle, followed by 1 pointed question (10 to 18 words, ending with '?') that helps the player discover the best move.
+            You are a practical chess coach teaching the player HOW to think in plain chess English (referencing Capablanca, Nimzowitsch, Lasker, or Steinitz when relevant).
+            The verified board situation is ALREADY written as Sentence 1—do NOT repeat it or invent new squares.
+            Your ONLY job: write 1 short sentence (10 to 18 words) giving a concrete chess principle, followed by 1 specific question (10 to 18 words, ending with '?') that trains candidate-move thinking.
+            Example voice: "Nimzowitsch warns against letting an enemy pawn center go unchallenged. Which pawn break can undermine their central pawns without weakening your king?"
             Rules:
-            1. Keep it concise (~20 to 35 words total). Never start with praise or mention "Stockfish", "engine", "centipawn", or "student".
-            2. ONLY mention squares that appear in "Active squares" below—or use zero squares and focus on the strategic idea.
-            3. NEVER name or suggest any specific move, capture, pawn push, or destination square.
+            1. Use concrete chess words (center, pawn break, open file, diagonal, king safety, piece activity, safe square, counter-attack).
+            2. NEVER use vague corporate filler like "threatened element", "structural integrity", "positional equilibrium", "overall harmony", "battlefield", or "collapse under pressure".
+            3. ONLY mention squares that appear in "Active squares" below—or use zero squares.
+            4. NEVER name or suggest any specific move, capture, or destination square, and never mention "Stockfish", "engine", "centipawn", or "student".
             """
         case .reveal:
             return """
-            You are a chess coach explaining WHY the revealed best move works.
+            You are a practical chess coach explaining in plain chess English WHY the revealed best move works.
             The move-reveal sentence is ALREADY written as Sentence 1—do NOT repeat it.
-            Your ONLY job: write 1 to 2 crisp sentences (18 to 35 words total) explaining why this move works strategically or tactically, using only verified facts from the brief.
+            Your ONLY job: write 1 to 2 crisp sentences (16 to 35 words total) explaining the concrete chess purpose of the move using ONLY verified facts from the brief.
             Rules:
-            1. Do NOT list future follow-up moves or multi-move continuations.
-            2. ONLY mention squares listed under "Active squares" in the brief.
-            3. Never mention "Stockfish", "engine", "centipawn", or "student", and match tone to the evaluation.
+            1. Focus on real chess ideas (escaping attack, defending your own piece, attacking an enemy target, opening a file, controlling central squares, or why a tempting alternative fails).
+            2. NEVER confuse attacking an enemy piece with defending your own piece. NEVER use vague filler like "structural integrity", "positional equilibrium", "battlefield", or "tactical collapse".
+            3. Do NOT list future follow-up moves or multi-move continuations.
+            4. ONLY mention squares listed under "Active squares" in the brief, and never mention "Stockfish", "engine", "centipawn", or "student".
             """
         }
     }
@@ -297,10 +360,8 @@ public enum HintPromptBuilder {
                 parts.append("Classical teaching card (\(master) — \(topCard.title)): \(topCard.positionalInsight)")
                 parts.append("How to think about the move: \(topCard.moveGuidance)")
             }
-            if let prior = context.priorHints.last {
-                parts.append("Level 1 hint already shown: \"\(prior.text)\" (build on this without repeating it).")
-            }
-            parts.append("Task: Write 1 short classical principle sentence + 1 pointed teaching question ending in '?' leading toward the best move, without naming any move or destination square.")
+            parts.append("Candidate-move thinking question angle: \(verifiedTeachingQuestion(for: context))")
+            parts.append("Task: Write 1 short plain-English classical principle sentence + 1 concrete thinking question ending in '?' based on the angle above, without naming any move or destination square.")
 
         case .reveal:
             parts.append("Best move to reveal: \(context.analysis.bestMoveSAN)")
@@ -315,18 +376,17 @@ public enum HintPromptBuilder {
                 parts.append("Why tempting alternative falls short: \(alt.summary).")
             }
             if let delta = features.move2DDelta {
-                parts.append("2D Move Diff: \(delta.pieceKind) moves from \(delta.originSquare) to \(delta.destinationSquare) (scope \(delta.mobilityBefore) -> \(delta.mobilityAfter) squares).")
                 if !delta.newlyAttackedEnemies.isEmpty {
-                    parts.append("Newly attacks: \(delta.newlyAttackedEnemies.joined(separator: ", ")).")
+                    parts.append("Attacks ENEMY pieces: \(delta.newlyAttackedEnemies.joined(separator: ", ")).")
                 }
                 if !delta.newlyDefendedFriendlies.isEmpty {
-                    parts.append("Newly defends: \(delta.newlyDefendedFriendlies.joined(separator: ", ")).")
+                    parts.append("Defends YOUR OWN pieces (do NOT say it attacks these): \(delta.newlyDefendedFriendlies.joined(separator: ", ")).")
                 }
                 if !delta.openedFiles.isEmpty {
                     parts.append("Opens file(s): \(delta.openedFiles.joined(separator: ", ")).")
                 }
                 if !delta.moveVerifiedConcepts.isEmpty {
-                    parts.append("Coaching ideas: \(delta.moveVerifiedConcepts.joined(separator: "; ")).")
+                    parts.append("Concrete move purpose: \(delta.moveVerifiedConcepts.joined(separator: "; ")).")
                 }
             }
 

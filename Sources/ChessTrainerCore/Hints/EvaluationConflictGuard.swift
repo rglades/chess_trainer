@@ -47,7 +47,20 @@ public enum EvaluationConflictGuard {
         "in question",
         "under analysis",
         "the recommended move",
-        "the suggested move"
+        "the suggested move",
+        "threatened element",
+        "structural integrity",
+        "positional equilibrium",
+        "overall positional structure",
+        "overall harmony",
+        "collapse under pressure",
+        "tactical collapse",
+        "across the battlefield",
+        "core battlefield",
+        "reassert control",
+        "reassert influence",
+        "shield the threatened",
+        "undefends"
     ]
 
     public static func validate(
@@ -582,18 +595,15 @@ public enum EvaluationConflictGuard {
             }
             sentences.append(HintPromptBuilder.verifiedLevel2BoardLead(for: context))
             if let delta = features.move2DDelta, delta.isDefensiveRetreat {
-                sentences.append("When pieces face pressure, prioritize safety while keeping active coordination. Which square lets your \(delta.pieceKind) on \(delta.originSquare) stay active safely?")
+                sentences.append("Capablanca: When a piece is attacked, look for a safe square that keeps it active instead of retreating passively.")
+                sentences.append(HintPromptBuilder.verifiedTeachingQuestion(for: context))
                 return sentences.joined(separator: " ")
             }
             if let topCard {
                 let master = HintPromptBuilder.classicalMasterName(for: topCard)
                 sentences.append("\(master): \(topCard.positionalInsight)")
             }
-            if let origin = features.recommendedMoveOriginSquare, let kind = features.recommendedMovePieceKind {
-                sentences.append("How can your \(kind) on \(origin) best advance this plan?")
-            } else {
-                sentences.append("Which move best advances this plan while keeping your pieces coordinated?")
-            }
+            sentences.append(HintPromptBuilder.verifiedTeachingQuestion(for: context))
             return sentences.joined(separator: " ")
 
         case .reveal:
