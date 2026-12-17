@@ -92,6 +92,7 @@ Every positional hint draws exclusively from five timeless public-domain chess c
 
 ---
 
+<a id="how-the-ai-coach-works"></a>
 ## 🔬 How the AI Coach Works
 
 Small on-device models (~3B parameters) are great at natural language, but struggle with raw 2D chess geometry. Chess Trainer solves this with a **True Hybrid Grounding Pipeline**:
@@ -114,6 +115,7 @@ flowchart LR
 
 ---
 
+<a id="local-first-privacy"></a>
 ## 🔒 Local-First Privacy
 
 | Mode | How It Runs | Internet Required? |
@@ -126,6 +128,7 @@ No analytics, no accounts, no cloud API keys stored in the app.
 
 ---
 
+<a id="architecture"></a>
 ## 🏗️ Architecture
 
 ```text
@@ -143,6 +146,7 @@ Sources/
 
 ---
 
+<a id="quick-start"></a>
 ## 🚀 Quick Start
 
 ### Prerequisites
