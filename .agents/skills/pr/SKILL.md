@@ -18,6 +18,7 @@ This skill orchestrates the full PR lifecycle by composing **`commit`** and **`c
 
 1. **Direct invocation**: Whenever the user invokes `/pr` or asks to create/update a PR.
 2. **Push-to-PR trigger**: Whenever the user asks to push to a PR or update a PR branch.
+3. **Post-review fix trigger**: Whenever the user asks to fix issues/inefficiencies from a PR review and push those fixes back up to an open PR — **always** refresh the PR code review comment after pushing so addressed findings are removed and outdated review comments are hidden.
 
 ---
 
@@ -59,6 +60,13 @@ bash .agents/skills/pr/scripts/post_pr_review.sh /tmp/pr_review_comment.md
 ```
 
 4. **Print the exact same rendered code review from `/tmp/pr_review_comment.md` directly in chat** so the chat output and GitHub PR comment match 1:1.
+
+### Step 3b: Refreshing the PR Review Comment After Fixing Reported Issues
+
+Whenever you fix issues, inefficiencies, or blockers raised in an earlier review and push those fixes to an open PR:
+1. Remove every addressed finding from `/tmp/pr_review_comment.md` (either by re-running the `code-review` skill against `main...HEAD` for substantial changes, or by updating `/tmp/pr_review_comment.md` to drop the resolved items and mark cleared sections `🟢 **None**` with the fix commit SHA).
+2. Re-run `bash .agents/skills/pr/scripts/post_pr_review.sh /tmp/pr_review_comment.md` so the outdated review comment is hidden and the PR displays only unresolved findings (or an all-`🟢 None` review).
+3. Update the PR description (`gh pr edit --body-file ...`) if the fixes changed behavior, validation counts, or architecture.
 
 ---
 
