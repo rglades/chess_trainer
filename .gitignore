@@ -6,4 +6,5 @@ DerivedData/
 *.xcworkspace
 *.xcuserstate
 .env
+.vscode/settings.json
 Sources/ChessTrainerCore/Resources/NNUE/*.nnue
