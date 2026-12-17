@@ -73,12 +73,27 @@ public final class MultiProviderHintService: HintExplaining, @unchecked Sendable
         case .localOpenAICompatible:
             let prompt = HintPromptBuilder.buildPrompt(for: context)
             do {
-                let rawText = try await RemoteHintClients.openAICompatibleComplete(
+                var rawText = try await RemoteHintClients.openAICompatibleComplete(
                     baseURL: cfg.localBaseURL,
                     model: cfg.localModel,
                     system: HintPromptBuilder.systemInstructions,
                     prompt: prompt
                 )
+                let issues = EvaluationConflictGuard.detectRetryableIssues(explanation: rawText, context: context)
+                if !issues.isEmpty {
+                    let correctionPrompt = """
+                    \(prompt)
+
+                    CORRECTION REQUIRED: Your previous draft (\(rawText)) had accuracy or coaching issues: \(issues.joined(separator: "; ")).
+                    Rewrite the Level \(context.level.rawValue) hint in plain text using ONLY verified facts from Position Notes.
+                    """
+                    rawText = try await RemoteHintClients.openAICompatibleComplete(
+                        baseURL: cfg.localBaseURL,
+                        model: cfg.localModel,
+                        system: HintPromptBuilder.systemInstructions,
+                        prompt: correctionPrompt
+                    )
+                }
                 return EvaluationConflictGuard.validate(explanation: rawText, context: context)
             } catch {
                 return EvaluationConflictGuard.validate(

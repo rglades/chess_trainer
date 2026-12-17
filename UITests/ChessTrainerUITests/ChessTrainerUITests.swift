@@ -2,11 +2,19 @@ import XCTest
 
 @MainActor
 final class ChessTrainerUITests: XCTestCase {
+    private struct HintAuditPayload: Decodable {
+        let factualViolations: [String]
+        let cohesionViolations: [String]
+        let wasOverriddenByGuard: Bool
+        let bestMoveSAN: String
+    }
+
     private struct HintGrade {
         let score: Int
         let letter: String
         let flags: [String]
         let isFallback: Bool
+        let wasRescuedByGuard: Bool
     }
 
     override func setUpWithError() throws {
@@ -102,9 +110,15 @@ final class ChessTrainerUITests: XCTestCase {
 
     // MARK: - Hint Grader (A+ -> F; flag anything < B-)
 
-    private func gradeHint(text: String, level: Int, isFallback: Bool) -> HintGrade {
+    private func gradeHint(
+        text: String,
+        level: Int,
+        isFallback: Bool,
+        auditJSON: String?
+    ) -> HintGrade {
         var score = 100
         var flags: [String] = []
+        var wasRescued = false
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let lower = trimmed.lowercased()
 
@@ -115,6 +129,25 @@ final class ChessTrainerUITests: XCTestCase {
         if lower.contains("unifiedassetframework") || lower.contains("error domain") || lower.contains("model catalog") {
             score -= 50
             flags.append("Raw internal error leaked to UI")
+        }
+
+        if let rawJSON = auditJSON,
+           let data = rawJSON.data(using: .utf8),
+           let audit = try? JSONDecoder().decode(HintAuditPayload.self, from: data)
+        {
+            if !audit.factualViolations.isEmpty {
+                score -= 50 * audit.factualViolations.count
+                flags.append("Factual error: \(audit.factualViolations.joined(separator: "; "))")
+            }
+            if !audit.cohesionViolations.isEmpty {
+                score -= 30 * audit.cohesionViolations.count
+                flags.append("Cohesion error: \(audit.cohesionViolations.joined(separator: "; "))")
+            }
+            if audit.wasOverriddenByGuard {
+                wasRescued = true
+                score -= 8
+                flags.append("Rescued by truth guard")
+            }
         }
 
         let forbiddenTerms = ["the engine", "stockfish", "principal variation", "centipawn", "great choice", "well done", "student"]
@@ -128,17 +161,9 @@ final class ChessTrainerUITests: XCTestCase {
             flags.append("Unformatted markdown in hint")
         }
 
-        if level == 1 {
-            let sentences = trimmed.split(whereSeparator: { $0 == "." || $0 == "!" || $0 == "?" }).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-            if sentences.count > 2 {
-                score -= 15
-                flags.append("Level 1 too verbose (\(sentences.count) sentences)")
-            }
-        }
-
-        if level == 3 && trimmed.count < 25 {
+        if level == 2 && trimmed.count < 25 {
             score -= 25
-            flags.append("Level 3 explanation too short")
+            flags.append("Level 2 explanation too short")
         }
 
         if isFallback {
@@ -163,7 +188,7 @@ final class ChessTrainerUITests: XCTestCase {
         default: letter = "F"
         }
 
-        return HintGrade(score: clamped, letter: letter, flags: flags, isFallback: isFallback)
+        return HintGrade(score: clamped, letter: letter, flags: flags, isFallback: isFallback, wasRescuedByGuard: wasRescued)
     }
 
     private func exerciseHintsAndGrade(
@@ -180,8 +205,7 @@ final class ChessTrainerUITests: XCTestCase {
         let hintLevelBadge = app.staticTexts["hintLevelBadge"]
         for level in 1...maxHintLevel {
             hintButton.tap()
-            let levelPrefix = "Level \(level):"
-            let badgePredicate = NSPredicate(format: "exists == true AND label BEGINSWITH %@", levelPrefix)
+            let badgePredicate = NSPredicate(format: "exists == true AND (label BEGINSWITH %@ OR label BEGINSWITH %@)", "Level \(level):", "L\(level):")
             let badgeExp = XCTNSPredicateExpectation(predicate: badgePredicate, object: hintLevelBadge)
             XCTAssertEqual(
                 XCTWaiter.wait(for: [badgeExp], timeout: 15.0),
@@ -193,10 +217,12 @@ final class ChessTrainerUITests: XCTestCase {
 
             let text = hintText.label
             let isFallback = app.staticTexts["hintFallbackNoticeLabel"].exists
-            let grade = gradeHint(text: text, level: level, isFallback: isFallback)
+            let auditJSON = hintText.value as? String
+            let grade = gradeHint(text: text, level: level, isFallback: isFallback, auditJSON: auditJSON)
 
             let preview = String(text.prefix(140)).replacingOccurrences(of: "\n", with: " ")
-            XCTContext.runActivity(named: "[Matrix Elo L\(eloLevel) | Move \(moveNumber) | Hint L\(level)] Grade \(grade.letter) (\(grade.score)/100) | \(preview)") { _ in
+            let tag = grade.wasRescuedByGuard ? " [guard-rescued]" : ""
+            XCTContext.runActivity(named: "[Matrix Elo L\(eloLevel) | Move \(moveNumber) | Hint L\(level)] Grade \(grade.letter) (\(grade.score)/100)\(tag) | \(preview)") { _ in
                 XCTAssertGreaterThanOrEqual(
                     grade.score,
                     80,
@@ -276,7 +302,7 @@ final class ChessTrainerUITests: XCTestCase {
         // First half: play 6 moves with rotating hints on move 3 and move 6
         for moveNum in 1...6 {
             if moveNum % 3 == 0 {
-                let targetHintDepth = (moveNum == 3) ? ((level % 2 == 0) ? 2 : 1) : 3
+                let targetHintDepth = (moveNum == 3) ? ((level % 2 == 0) ? 2 : 1) : 2
                 exerciseHintsAndGrade(
                     app: app,
                     eloLevel: level,
@@ -294,10 +320,10 @@ final class ChessTrainerUITests: XCTestCase {
         startNewGame(app: app, level: level, color: color)
         recentMoves = []
 
-        // Continue 3 moves in the fresh game with a Hint 1->2->3 check on move 3
+        // Continue 3 moves in the fresh game with a Hint 1->2 check on move 3
         for moveNum in 1...3 {
             if moveNum == 3 {
-                exerciseHintsAndGrade(app: app, eloLevel: level, moveNumber: moveNum, maxHintLevel: 3)
+                exerciseHintsAndGrade(app: app, eloLevel: level, moveNumber: moveNum, maxHintLevel: 2)
             }
             if !playLegalMove(app: app, playerColor: color, moveIndex: moveNum + 10, recentMoves: &recentMoves) {
                 break
@@ -316,7 +342,7 @@ final class ChessTrainerUITests: XCTestCase {
         var recentMoves: [String] = []
         for moveNum in 1...18 {
             if moveNum % 3 == 0 {
-                let depth = ((moveNum / 3 - 1) % 3) + 1 // rotates 1, 2, 3
+                let depth = ((moveNum / 3 - 1) % 2) + 1 // rotates 1, 2
                 exerciseHintsAndGrade(
                     app: app,
                     eloLevel: 1,
@@ -358,7 +384,7 @@ final class ChessTrainerUITests: XCTestCase {
                     app: app,
                     eloLevel: 5,
                     moveNumber: moveNum,
-                    maxHintLevel: moveNum == 3 ? 2 : 3,
+                    maxHintLevel: moveNum == 3 ? 1 : 2,
                     testMinimizeToggle: true
                 )
             }
@@ -397,7 +423,7 @@ final class ChessTrainerUITests: XCTestCase {
         var recentMoves: [String] = []
         for moveNum in 1...25 {
             if moveNum % 3 == 0 {
-                let depth = ((moveNum / 3 - 1) % 3) + 1 // rotates 1, 2, 3
+                let depth = ((moveNum / 3 - 1) % 2) + 1 // rotates 1, 2
                 exerciseHintsAndGrade(
                     app: app,
                     eloLevel: 8,

@@ -102,6 +102,32 @@ public enum EngineEvaluation: Sendable, Equatable {
     }
 }
 
+/// Single candidate line returned by Stockfish MultiPV analysis.
+public struct EnginePVLine: Sendable, Equatable {
+    public let rank: Int
+    public let firstMoveUCI: String
+    public let firstMoveSAN: String
+    public let evaluation: EngineEvaluation
+    public let pvUCI: [String]
+    public let pvSAN: [String]
+
+    public init(
+        rank: Int,
+        firstMoveUCI: String,
+        firstMoveSAN: String,
+        evaluation: EngineEvaluation,
+        pvUCI: [String],
+        pvSAN: [String]
+    ) {
+        self.rank = rank
+        self.firstMoveUCI = firstMoveUCI
+        self.firstMoveSAN = firstMoveSAN
+        self.evaluation = evaluation
+        self.pvUCI = pvUCI
+        self.pvSAN = pvSAN
+    }
+}
+
 /// Complete analysis output from Stockfish for a single position.
 public struct EngineAnalysis: Sendable, Equatable {
     public let fen: String
@@ -111,6 +137,7 @@ public struct EngineAnalysis: Sendable, Equatable {
     public let principalVariationUCI: [String]
     public let principalVariationSAN: [String]
     public let depth: Int
+    public let candidateLines: [EnginePVLine]
 
     public init(
         fen: String,
@@ -119,7 +146,8 @@ public struct EngineAnalysis: Sendable, Equatable {
         evaluation: EngineEvaluation,
         principalVariationUCI: [String],
         principalVariationSAN: [String],
-        depth: Int
+        depth: Int,
+        candidateLines: [EnginePVLine] = []
     ) {
         self.fen = fen
         self.bestMoveUCI = bestMoveUCI
@@ -128,6 +156,7 @@ public struct EngineAnalysis: Sendable, Equatable {
         self.principalVariationUCI = principalVariationUCI
         self.principalVariationSAN = principalVariationSAN
         self.depth = depth
+        self.candidateLines = candidateLines
     }
 }
 

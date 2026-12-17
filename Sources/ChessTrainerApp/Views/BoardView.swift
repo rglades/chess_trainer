@@ -4,6 +4,7 @@ import SwiftUI
 
 struct BoardView: View {
     let controller: GameController
+    var isEdgeToEdge: Bool = false
 
     private let files = Square.File.allCases
     private let selectedHighlight = Color.yellow.opacity(0.55)
@@ -23,6 +24,9 @@ struct BoardView: View {
         GeometryReader { geometry in
             let boardSize = min(geometry.size.width, geometry.size.height)
             let squareSize = boardSize / 8
+            let displayedBoard = controller.displayedBoard
+            let displayedPosition = displayedBoard.position
+            let activeOverlay = controller.activeBoardOverlay
 
             ZStack {
                 VStack(spacing: 0) {
@@ -30,16 +34,29 @@ struct BoardView: View {
                         HStack(spacing: 0) {
                             ForEach(displayedFiles, id: \.self) { file in
                                 let square = Square(file: file, rank: rankNumber)
-                                squareView(square: square, size: squareSize, rankNumber: rankNumber, file: file)
+                                squareView(
+                                    square: square,
+                                    size: squareSize,
+                                    rankNumber: rankNumber,
+                                    file: file,
+                                    displayedBoard: displayedBoard,
+                                    displayedPosition: displayedPosition,
+                                    activeOverlay: activeOverlay
+                                )
                             }
                         }
                     }
                 }
                 .frame(width: boardSize, height: boardSize)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .overlay {
+                    if let overlay = activeOverlay, !overlay.arrows.isEmpty {
+                        hintArrowsOverlay(arrows: overlay.arrows, boardSize: boardSize, squareSize: squareSize)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: isEdgeToEdge ? 0 : 6))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 6)
-                        .stroke(Color.primary.opacity(0.15), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: isEdgeToEdge ? 0 : 6)
+                        .stroke(Color.primary.opacity(isEdgeToEdge ? 0 : 0.15), lineWidth: 1)
                 )
 
                 if controller.pendingPromotion != nil {
@@ -60,13 +77,22 @@ struct BoardView: View {
     }
 
     @ViewBuilder
-    private func squareView(square: Square, size: CGFloat, rankNumber: Int, file: Square.File) -> some View {
+    private func squareView(
+        square: Square,
+        size: CGFloat,
+        rankNumber: Int,
+        file: Square.File,
+        displayedBoard: Board,
+        displayedPosition: Position,
+        activeOverlay: HintBoardOverlay?
+    ) -> some View {
         let isLight = (file.number + rankNumber) % 2 == 1
-        let isSelected = controller.selectedSquare == square
-        let isLastMove = controller.lastMove?.from == square || controller.lastMove?.to == square
-        let isLegalDest = controller.legalDestinations.contains(square)
-        let piece = controller.currentPosition.piece(at: square)
-        let isKingInCheck = isKingChecked(piece: piece)
+        let isSelected = !controller.isReviewingHistory && controller.selectedSquare == square
+        let isLastMove = controller.displayedLastMove?.from == square || controller.displayedLastMove?.to == square
+        let isLegalDest = !controller.isReviewingHistory && controller.legalDestinations.contains(square)
+        let piece = displayedPosition.piece(at: square)
+        let isKingInCheck = isKingChecked(piece: piece, in: displayedBoard)
+        let overlayHighlight = activeOverlay?.highlights.first(where: { $0.square == square.notation })
 
         ZStack {
             Rectangle()
@@ -74,6 +100,9 @@ struct BoardView: View {
 
             if isLastMove {
                 Rectangle().fill(lastMoveHighlight)
+            }
+            if let overlayHighlight {
+                hintSquareHighlightView(role: overlayHighlight.role, size: size)
             }
             if isSelected {
                 Rectangle().fill(selectedHighlight)
@@ -149,14 +178,111 @@ struct BoardView: View {
         }
     }
 
-    private func isKingChecked(piece: Piece?) -> Bool {
+    private func isKingChecked(piece: Piece?, in displayedBoard: Board) -> Bool {
         guard let piece, piece.kind == .king else { return false }
-        switch controller.board.state {
+        switch displayedBoard.state {
         case let .check(color), let .checkmate(color):
             return piece.color == color
         default:
             return false
         }
+    }
+
+    @ViewBuilder
+    private func hintSquareHighlightView(role: BoardSquareHighlight.Role, size: CGFloat) -> some View {
+        let color: Color = switch role {
+        case .focusPiece: .cyan
+        case .imbalanceTarget: .orange
+        case .threat: .red
+        }
+        ZStack {
+            Rectangle()
+                .fill(color.opacity(0.22))
+            RoundedRectangle(cornerRadius: 4)
+                .stroke(color.opacity(0.85), lineWidth: max(2.2, size * 0.065))
+                .padding(size * 0.04)
+        }
+    }
+
+    @ViewBuilder
+    private func hintArrowsOverlay(arrows: [BoardArrowOverlay], boardSize: CGFloat, squareSize: CGFloat) -> some View {
+        Canvas { context, _ in
+            for arrow in arrows {
+                guard let start = squareCenter(arrow.fromSquare, squareSize: squareSize),
+                      let end = squareCenter(arrow.toSquare, squareSize: squareSize)
+                else { continue }
+
+                let color: Color = arrow.role == .primaryMove
+                    ? Color.green.opacity(0.82)
+                    : Color.cyan.opacity(0.62)
+                let strokeWidth = max(4, squareSize * (arrow.role == .primaryMove ? 0.16 : 0.11))
+                drawArrow(in: &context, from: start, to: end, color: color, strokeWidth: strokeWidth, squareSize: squareSize)
+            }
+        }
+        .frame(width: boardSize, height: boardSize)
+        .allowsHitTesting(false)
+    }
+
+    private func squareCenter(_ notation: String, squareSize: CGFloat) -> CGPoint? {
+        let chars = Array(notation.lowercased())
+        guard chars.count == 2,
+              let fileASCII = chars[0].asciiValue,
+              let rankASCII = chars[1].asciiValue,
+              fileASCII >= Character("a").asciiValue!,
+              fileASCII <= Character("h").asciiValue!,
+              rankASCII >= Character("1").asciiValue!,
+              rankASCII <= Character("8").asciiValue!
+        else { return nil }
+
+        let fileIdx = Int(fileASCII - Character("a").asciiValue!)
+        let rankIdx = Int(rankASCII - Character("1").asciiValue!)
+        let col = controller.isFlipped ? (7 - fileIdx) : fileIdx
+        let row = controller.isFlipped ? rankIdx : (7 - rankIdx)
+        return CGPoint(
+            x: (CGFloat(col) + 0.5) * squareSize,
+            y: (CGFloat(row) + 0.5) * squareSize
+        )
+    }
+
+    private func drawArrow(
+        in context: inout GraphicsContext,
+        from start: CGPoint,
+        to end: CGPoint,
+        color: Color,
+        strokeWidth: CGFloat,
+        squareSize: CGFloat
+    ) {
+        let dx = end.x - start.x
+        let dy = end.y - start.y
+        let length = hypot(dx, dy)
+        guard length > 1 else { return }
+
+        let ux = dx / length
+        let uy = dy / length
+        let headLength = max(10, squareSize * 0.34)
+        let headWidth = max(10, squareSize * 0.36)
+
+        let shaftStart = CGPoint(x: start.x + ux * squareSize * 0.14, y: start.y + uy * squareSize * 0.14)
+        let shaftEnd = CGPoint(x: end.x - ux * headLength * 0.72, y: end.y - uy * headLength * 0.72)
+
+        var shaft = Path()
+        shaft.move(to: shaftStart)
+        shaft.addLine(to: shaftEnd)
+        context.stroke(shaft, with: .color(color), style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round))
+
+        let tip = CGPoint(x: end.x - ux * squareSize * 0.06, y: end.y - uy * squareSize * 0.06)
+        let baseCenter = CGPoint(x: tip.x - ux * headLength, y: tip.y - uy * headLength)
+        let perpX = -uy
+        let perpY = ux
+        let leftWing = CGPoint(x: baseCenter.x + perpX * (headWidth / 2), y: baseCenter.y + perpY * (headWidth / 2))
+        let rightWing = CGPoint(x: baseCenter.x - perpX * (headWidth / 2), y: baseCenter.y - perpY * (headWidth / 2))
+
+        var head = Path()
+        head.move(to: tip)
+        head.addLine(to: leftWing)
+        head.addLine(to: rightWing)
+        head.closeSubpath()
+        context.fill(head, with: .color(color))
     }
 
     @ViewBuilder

@@ -24,7 +24,14 @@ public protocol ChessEngineProtocol: Sendable {
     func stop() async
     func bestMove(fen: String, difficulty: DifficultyConfig) async throws -> EngineAnalysis
     func analyze(fen: String, depth: Int, moveTimeMs: Int) async throws -> EngineAnalysis
+    func analyzeMultiPV(fen: String, depth: Int, moveTimeMs: Int, multiPV: Int) async throws -> EngineAnalysis
     func evaluateVariation(fen: String, moveSAN: String, depth: Int) async throws -> VariationEvaluation
+}
+
+public extension ChessEngineProtocol {
+    func analyzeMultiPV(fen: String, depth: Int, moveTimeMs: Int, multiPV: Int) async throws -> EngineAnalysis {
+        try await analyze(fen: fen, depth: depth, moveTimeMs: moveTimeMs)
+    }
 }
 
 /// Actor wrapping `ChessKitEngine.Engine(type: .stockfish)` with:
@@ -33,11 +40,18 @@ public protocol ChessEngineProtocol: Sendable {
 /// 3. Pre-send state arming + watchdog recovery so fast `.readyok`/`.bestmove` replies arriving
 ///    during `await engine.send(...)` or `NSPipe` chunk boundaries in `ChessKitEngine` never hang.
 public actor StockfishService: ChessEngineProtocol {
+    private struct MultiPVLineSnapshot: Sendable {
+        let depth: Int
+        let score: EngineResponse.Info.Score?
+        let pv: [String]
+    }
+
     private struct SearchResult: Sendable {
         let bestUCI: String
         let depth: Int
         let score: EngineResponse.Info.Score?
         let pv: [String]
+        let multiPVLines: [Int: MultiPVLineSnapshot]
     }
 
     private let engine: Engine
@@ -56,6 +70,7 @@ public actor StockfishService: ChessEngineProtocol {
     private var searchBestDepth = 0
     private var searchLatestScore: EngineResponse.Info.Score?
     private var searchLatestPV: [String] = []
+    private var searchMultiPVLines: [Int: MultiPVLineSnapshot] = [:]
     private var completedSearchResult: SearchResult?
     private var searchWaiter: CheckedContinuation<SearchResult, Error>?
     private var operationGeneration: UInt64 = 0
@@ -135,6 +150,38 @@ public actor StockfishService: ChessEngineProtocol {
         }
     }
 
+    public func analyzeMultiPV(
+        fen: String,
+        depth: Int = 14,
+        moveTimeMs: Int = 800,
+        multiPV: Int = 3
+    ) async throws -> EngineAnalysis {
+        let clampedPV = max(1, min(multiPV, 5))
+        return try await withExclusiveAccess {
+            try await startLocked()
+            let fullStrength = DifficultyPreset.maximum.config
+            try await applyDifficultyLocked(fullStrength)
+            if clampedPV > 1 {
+                await engine.send(command: .setoption(id: "MultiPV", value: "\(clampedPV)"))
+                try await sendAndWaitForReadyLocked(sendIsReady: true)
+            }
+            do {
+                let result = try await runSearchLocked(fen: fen, depth: depth, moveTimeMs: moveTimeMs)
+                if clampedPV > 1 {
+                    await engine.send(command: .setoption(id: "MultiPV", value: "1"))
+                    try? await sendAndWaitForReadyLocked(sendIsReady: true)
+                }
+                return result
+            } catch {
+                if clampedPV > 1 {
+                    await engine.send(command: .setoption(id: "MultiPV", value: "1"))
+                    try? await sendAndWaitForReadyLocked(sendIsReady: true)
+                }
+                throw error
+            }
+        }
+    }
+
     public func evaluateVariation(fen: String, moveSAN: String, depth: Int = 10) async throws -> VariationEvaluation {
         try await withExclusiveAccess {
             guard let position = Position(fen: fen) else {
@@ -191,7 +238,8 @@ public actor StockfishService: ChessEngineProtocol {
                         bestUCI: fallbackMove,
                         depth: searchBestDepth,
                         score: searchLatestScore,
-                        pv: searchLatestPV
+                        pv: searchLatestPV,
+                        multiPVLines: searchMultiPVLines
                     )
                     waiter.resume(returning: result)
                 } else {
@@ -201,8 +249,22 @@ public actor StockfishService: ChessEngineProtocol {
 
         case let .info(info):
             guard isSearching else { return }
-            if let infoDepth = info.depth, infoDepth >= searchBestDepth {
-                searchBestDepth = infoDepth
+            let lineIdx = info.multipv ?? 1
+            let infoDepth = info.depth ?? 0
+            if let pv = info.pv, !pv.isEmpty {
+                let existing = searchMultiPVLines[lineIdx]
+                if existing == nil || infoDepth >= (existing?.depth ?? 0) {
+                    searchMultiPVLines[lineIdx] = MultiPVLineSnapshot(
+                        depth: infoDepth,
+                        score: info.score ?? existing?.score,
+                        pv: pv
+                    )
+                }
+            }
+
+            guard lineIdx == 1 else { return }
+            if let depthVal = info.depth, depthVal >= searchBestDepth {
+                searchBestDepth = depthVal
                 if let score = info.score {
                     searchLatestScore = score
                 }
@@ -224,7 +286,8 @@ public actor StockfishService: ChessEngineProtocol {
                 bestUCI: bestUCI,
                 depth: searchBestDepth,
                 score: searchLatestScore,
-                pv: searchLatestPV
+                pv: searchLatestPV,
+                multiPVLines: searchMultiPVLines
             )
             isSearching = false
             if let waiter = searchWaiter {
@@ -399,6 +462,7 @@ public actor StockfishService: ChessEngineProtocol {
         searchBestDepth = 0
         searchLatestScore = nil
         searchLatestPV = []
+        searchMultiPVLines = [:]
         completedSearchResult = nil
         searchWaiter = nil
 
@@ -450,6 +514,26 @@ public actor StockfishService: ChessEngineProtocol {
             sideToMove: position.sideToMove
         )
 
+        let candidateLines: [EnginePVLine] = result.multiPVLines.keys.sorted().compactMap { rank in
+            guard let snap = result.multiPVLines[rank], let firstUCI = snap.pv.first else { return nil }
+            let lineSAN = Self.convertUCILineToSAN(uciMoves: snap.pv, startingPosition: position)
+            let firstSAN = Self.convertUCIMoveToSAN(uciMove: firstUCI, in: position) ?? lineSAN.first ?? firstUCI
+            let lineCP = snap.score?.cp.map { Int($0.rounded()) }
+            let lineEval = EngineEvaluation.fromSideToMove(
+                centipawns: lineCP,
+                mate: snap.score?.mate,
+                sideToMove: position.sideToMove
+            )
+            return EnginePVLine(
+                rank: rank,
+                firstMoveUCI: firstUCI,
+                firstMoveSAN: firstSAN,
+                evaluation: lineEval,
+                pvUCI: snap.pv,
+                pvSAN: lineSAN
+            )
+        }
+
         return EngineAnalysis(
             fen: fen,
             bestMoveUCI: result.bestUCI,
@@ -457,7 +541,8 @@ public actor StockfishService: ChessEngineProtocol {
             evaluation: evaluation,
             principalVariationUCI: pvUCI,
             principalVariationSAN: pvSAN,
-            depth: max(result.depth, 1)
+            depth: max(result.depth, 1),
+            candidateLines: candidateLines
         )
     }
 
