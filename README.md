@@ -159,11 +159,3 @@ Sources/
 ## Availability
 
 **Chess Trainer is coming soon to iOS.** Stay tuned for TestFlight and App Store release updates.
-
----
-
-## Customization
-
-- **Board Themes**: Classic Green, Warm Wood, Ocean Teal, Slate Blue, Obsidian, and more.
-- **Piece Styles**: Classic, Outlined, Modern Badge, Minimalist, Ivory & Ebony, Royal Gold, Neon Glow, Wooden Tokens, Bold High-Contrast.
-- **Coaching Controls**: Toggle hints on/off globally, enable/disable Level 1 or Level 2 individually, toggle board arrows/highlights, or switch on **Zen Mode** from the `•••` menu.
